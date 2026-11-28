@@ -4,6 +4,7 @@ import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useApp, useQuery } from '../../lib/store';
 import {
+  addOwnAccount,
   deleteExpense,
   listAccounts,
   getExpense,
@@ -36,6 +37,15 @@ export default function ExpenseEditor() {
   const [type, setType] = useState<EntryType>('expense');
   const [accountId, setAccountId] = useState<string | null>(null);
   const accounts = useQuery(listAccounts, [], []);
+  const [newAccount, setNewAccount] = useState('');
+  const addAccount = async () => {
+    const name = newAccount.trim();
+    if (!name) return;
+    const existing = accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
+    setAccountId(existing ? existing.id : await addOwnAccount(db, name));
+    setNewAccount('');
+    changed();
+  };
   const [amountText, setAmountText] = useState('');
   const [pickedCategoryId, setCategoryId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -219,9 +229,33 @@ export default function ExpenseEditor() {
         <Card>
           <Field label="Note" value={note} onChangeText={setNote} placeholder="e.g. Dinner at Toit" />
           <DateField value={date} onChange={setDate} />
-          {accountId ? (
-            <Text style={styles.muted}>💳 {accounts.find((a) => a.id === accountId)?.name ?? 'Imported account'}</Text>
-          ) : null}
+        </Card>
+
+        <Card>
+          <Text style={styles.label}>{type === 'credit' ? 'Received in' : 'Paid with'}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Not set" selected={accountId === null} onPress={() => setAccountId(null)} />
+            {accounts.map((a) => (
+              <Chip
+                key={a.id}
+                label={`${a.kind === 'other' ? '👛' : '💳'} ${a.name}`}
+                selected={accountId === a.id}
+                onPress={() => setAccountId(a.id)}
+              />
+            ))}
+          </View>
+          <View style={styles.row}>
+            <TextInput
+              value={newAccount}
+              onChangeText={setNewAccount}
+              placeholder="Add an account, e.g. Cash or HDFC UPI"
+              placeholderTextColor={colors.muted}
+              onSubmitEditing={addAccount}
+              returnKeyType="done"
+              style={[styles.input, { flex: 1 }]}
+            />
+            <Button title="Add" variant="secondary" onPress={addAccount} />
+          </View>
         </Card>
 
         {type === 'expense' ? (

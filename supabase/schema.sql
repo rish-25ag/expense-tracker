@@ -86,7 +86,7 @@ create table if not exists public.accounts (
   id text not null,
   name text not null,
   bank text not null,
-  kind text not null check (kind in ('card', 'bank')),
+  kind text not null check (kind in ('card', 'bank', 'other')),
   last4 text not null,
   updated_at bigint not null,
   deleted boolean not null default false,
@@ -241,3 +241,7 @@ begin
     execute format('create index if not exists %I on public.%I (server_updated_at)', t || '_pull_idx', t);
   end loop;
 end $$;
+
+-- v4: accounts you add yourself (e.g. Cash, UPI) have kind 'other'. Safe to re-run.
+alter table public.accounts drop constraint if exists accounts_kind_check;
+alter table public.accounts add constraint accounts_kind_check check (kind in ('card', 'bank', 'other'));

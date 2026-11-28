@@ -136,10 +136,13 @@ export async function spendByCategoryBetween(
   db: SQLiteDatabase,
   start: string,
   end: string,
+  /** Only these accounts; empty = all. */
+  accountIds: string[] = [],
 ): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const e of await listExpensesBetween(db, start, end)) {
     if (e.type !== 'expense') continue;
+    if (accountIds.length && !(e.accountId && accountIds.includes(e.accountId))) continue;
     const k = e.categoryId ?? '';
     out[k] = round2((out[k] ?? 0) + myShare(e));
   }
@@ -150,6 +153,8 @@ export async function spendByCategoryBetween(
 export async function spendByRanges(
   db: SQLiteDatabase,
   ranges: { key: string; start: string; end: string }[],
+  /** Only these accounts; empty = all. */
+  accountIds: string[] = [],
 ): Promise<Record<string, number>> {
   if (!ranges.length) return {};
   const from = ranges.reduce((m, r) => (r.start < m ? r.start : m), ranges[0].start);
@@ -157,6 +162,7 @@ export async function spendByRanges(
   const out: Record<string, number> = Object.fromEntries(ranges.map((r) => [r.key, 0]));
   for (const e of await listExpensesBetween(db, from, to)) {
     if (e.type !== 'expense') continue;
+    if (accountIds.length && !(e.accountId && accountIds.includes(e.accountId))) continue;
     for (const r of ranges) if (e.date >= r.start && e.date <= r.end) out[r.key] = round2(out[r.key] + myShare(e));
   }
   return out;
@@ -218,6 +224,16 @@ export async function saveExpense(db: SQLiteDatabase, e: Omit<Expense, 'id'> & {
   return id;
 }
 
+/** Moves entries to new categories (category is personal: shared expenses aren't re-sent). */
+export async function applyCategoryChanges(db: SQLiteDatabase, changes: { id: string; to: string }[]) {
+  const t = now();
+  await db.withTransactionAsync(async () => {
+    for (const c of changes) {
+      await db.runAsync('UPDATE expenses SET category_id = ?, updated_at = ?, dirty = 1 WHERE id = ?', c.to, t, c.id);
+    }
+  });
+}
+
 export async function deleteExpense(db: SQLiteDatabase, id: string) {
   // A shared expense is deleted for everyone it's shared with.
   await db.runAsync(
@@ -261,6 +277,18 @@ export async function listAccounts(db: SQLiteDatabase): Promise<Account[]> {
 }
 
 /** Adds a card / account seen on a statement. Its id is derived from bank + last 4 digits, so re-importing finds the same one. */
+/** An account you add yourself (e.g. "Cash", "HDFC UPI"), to pick when adding expenses. */
+export async function addOwnAccount(db: SQLiteDatabase, name: string): Promise<string> {
+  const id = newId();
+  await db.runAsync(
+    `INSERT INTO accounts (id, name, bank, kind, last4, updated_at, deleted, dirty) VALUES (?, ?, '', 'other', '', ?, 0, 1)`,
+    id,
+    name.trim(),
+    now(),
+  );
+  return id;
+}
+
 export async function ensureAccount(db: SQLiteDatabase, a: Account) {
   await db.runAsync(
     `INSERT INTO accounts (id, name, bank, kind, last4, updated_at, deleted, dirty) VALUES (?, ?, ?, ?, ?, ?, 0, 1)

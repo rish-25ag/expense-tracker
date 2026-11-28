@@ -4,6 +4,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useApp, useQuery } from '../../lib/store';
 import { listBudgets, listCategories, setBudget, spendByCategory } from '../../db/repo';
 import { currentMonth } from '../../lib/dates';
+import { periodContaining } from '../../lib/period';
+import { openCategory } from '../../lib/navigation';
 import { formatINR, parseAmount, round2 } from '../../lib/money';
 import { Button, Card, MonthSwitcher, ProgressBar, SectionTitle, colors, styles } from '../../components/ui';
 
@@ -44,15 +46,21 @@ export default function BudgetsScreen() {
     const isEditing = editing === c.id;
     return (
       <Card key={c.id}>
-        <Pressable onPress={() => startEdit(c.id)} style={styles.row}>
+        <Pressable
+          onPress={() => openCategory(c.id, periodContaining('month', `${month}-01`))}
+          accessibilityHint={`Shows ${c.name} expenses for this month`}
+          style={styles.row}
+        >
           <Text style={{ fontSize: 20 }}>{c.icon}</Text>
-          <Text style={styles.rowText}>{c.name}</Text>
+          <Text style={styles.rowText}>{c.name} ›</Text>
           {limit ? (
             <Text style={{ color: s > limit ? colors.danger : colors.text, fontWeight: '600' }}>
               {formatINR(s)} / {formatINR(limit)}
             </Text>
           ) : (
-            <Text style={{ color: colors.primary }}>Set budget</Text>
+            <Text onPress={() => startEdit(c.id)} accessibilityRole="button" style={{ color: colors.primary }}>
+              Set budget
+            </Text>
           )}
           {limit && !isEditing ? (
             <Pressable
@@ -127,7 +135,8 @@ export default function BudgetsScreen() {
       {withoutBudget.length ? <SectionTitle>No budget</SectionTitle> : null}
       {withoutBudget.map(renderRow)}
       <Text style={styles.muted}>
-        Budgets repeat every month. Tap ✏️ Edit to change one; clear the amount and save to remove it.
+        Budgets repeat every month. Tap a category to see its expenses; tap ✏️ Edit to change its budget (clear the
+        amount and save to remove it).
       </Text>
     </ScrollView>
   );

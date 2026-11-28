@@ -9,6 +9,9 @@ Amounts are in Indian Rupees (₹) with Indian digit grouping (₹1,23,456).
 - **Split**: split a bill with friends added by name (equally or by custom amounts), track who owes whom, settle up fully or partly, and share a reminder on WhatsApp or anywhere else. Your friends don't need the app.
 - **Statement PDF import**: pick a bank or credit card statement PDF (password-protected ones too). The app reads the transactions and the card / account they belong to, and you review them before adding. Free: no AI or paid service is used.
 - **Shared expenses with friends' accounts (like Splitwise)**: link a friend by their account email; expenses you split with them and settle-ups appear in their app, from their side, and either of you can edit them.
+- **Filters & drill-down**: filter the Expenses list by category and by one or several accounts at once. Tap a category in Budgets or Insights to see all its expenses for that period.
+- **Accounts when adding**: pick the card / account an expense was paid with, or add your own like "Cash" or "HDFC UPI".
+- **Organise categories** (Settings): re-sorts entries left in "Other" using the merchant rules (Netflix → Subscriptions, Zerodha → Investments & insurance, Uber → Transport…), showing what will change first. Built-in categories include Subscriptions and Investments & insurance.
 - **Periods**: Expenses and Insights switch between week, month, year or any from–to range; each day in the list shows its total.
 - **Credits & accounts**: refunds, cashback and money received are saved as credit entries, shown separately and never counted as spending. Each imported entry is tagged with its card or account (e.g. "Axis Card ••1234"), and the Expenses screen can be filtered by account.
 - **CSV**: export everything to CSV, or import from this app's CSV or a bank statement.

@@ -173,15 +173,16 @@ const MERCHANTS: MerchantRule[] = [
   { match: /westside|trent/i, name: 'Westside', category: 'cat_shopping' },
   { match: /decathlon/i, name: 'Decathlon', category: 'cat_shopping' },
   { match: /ikea/i, name: 'IKEA', category: 'cat_shopping' },
-  { match: /netflix/i, name: 'Netflix', category: 'cat_fun' },
-  { match: /spotify/i, name: 'Spotify', category: 'cat_fun' },
-  { match: /hotstar|jiocinema|jiohotstar/i, name: 'JioHotstar', category: 'cat_fun' },
+  { match: /netflix/i, name: 'Netflix', category: 'cat_subscriptions' },
+  { match: /spotify/i, name: 'Spotify', category: 'cat_subscriptions' },
+  { match: /hotstar|jiocinema|jiohotstar/i, name: 'JioHotstar', category: 'cat_subscriptions' },
   { match: /bookmyshow|bigtree/i, name: 'BookMyShow', category: 'cat_fun' },
   { match: /pvr|inox/i, name: 'PVR INOX', category: 'cat_fun' },
-  { match: /youtube|google ?play/i, name: 'Google', category: 'cat_fun' },
-  { match: /apple\.com|itunes/i, name: 'Apple', category: 'cat_fun' },
-  { match: /anthropic|claude/i, name: 'Claude (Anthropic)', category: 'cat_other' },
-  { match: /openai|chatgpt/i, name: 'OpenAI', category: 'cat_other' },
+  { match: /youtube|google ?play|google one|google \*|googl/i, name: 'Google', category: 'cat_subscriptions' },
+  { match: /apple\.com|itunes|apple media|apple services/i, name: 'Apple', category: 'cat_subscriptions' },
+  { match: /anthropic|claude/i, name: 'Claude (Anthropic)', category: 'cat_subscriptions' },
+  { match: /openai|chatgpt/i, name: 'OpenAI', category: 'cat_subscriptions' },
+  { match: /amazon ?prime|prime video|sony ?liv|zee5|linkedin|microsoft|adobe|icloud|dropbox|notion|canva|github/i, name: '', category: 'cat_subscriptions' },
   { match: /myjio|reliance jio|\bjio\b/i, name: 'Jio', category: 'cat_rent' },
   { match: /airtel/i, name: 'Airtel', category: 'cat_rent' },
   { match: /vodafone|\bvi\b/i, name: 'Vi', category: 'cat_rent' },
@@ -199,10 +200,12 @@ const MERCHANTS: MerchantRule[] = [
   { match: /service station|\btelecom|utilit/i, name: '', category: 'cat_rent' },
   { match: /dmrc|delhi metro|\bmetro\b/i, name: 'Metro', category: 'cat_transport' },
   // Not spending: money moving between your own accounts, cards and investments.
-  { match: /zerodha/i, name: 'Zerodha', category: 'cat_other', transfer: true },
-  { match: /indian clearing|\biccl|nse ?cl|nsccl|clearing corp/i, name: 'Investments (clearing corp.)', category: 'cat_other', transfer: true },
+  { match: /zerodha/i, name: 'Zerodha', category: 'cat_investments', transfer: true },
+  { match: /indian clearing|\biccl|nse ?cl|nsccl|clearing corp/i, name: 'Investments (clearing corp.)', category: 'cat_investments', transfer: true },
+  { match: /insurance|assurance|\blic\b|life insurance|hdfc life|icici pru|max life|tata aia|star health|niva bupa|care health|policybazaar|acko|digit insurance/i, name: '', category: 'cat_investments' },
   { match: /credit card|card payment|cc payment|cc bill|billdesk.*card|autopay.*card/i, name: 'Card bill payment', category: 'cat_other', transfer: true },
-  { match: /\bsip\b|mutual fund|groww|upstox|\bnach\b|\bemi\b|loan|\bfd\b|fixed deposit|\brd\b|ppf|nps|self transfer|own account/i, name: '', category: 'cat_other', transfer: true },
+  { match: /\bsip\b|mutual fund|groww|upstox|\bfd\b|fixed deposit|\brd\b|ppf|\bnps\b/i, name: '', category: 'cat_investments', transfer: true },
+  { match: /\bnach\b|\bemi\b|loan|self transfer|own account/i, name: '', category: 'cat_other', transfer: true },
 ];
 
 /** Payment-processor prefixes and UPI wrappers around the real merchant name. */
@@ -451,7 +454,7 @@ export interface StatementAccount {
   /** e.g. "Axis Card ••1234" */
   name: string;
   bank: string;
-  kind: 'card' | 'bank';
+  kind: 'card' | 'bank' | 'other';
   /** Last digits shown on the statement (4, or 2 for SBI Card). */
   last4: string;
 }

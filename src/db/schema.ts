@@ -81,6 +81,13 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE people RENAME COLUMN user_id TO friend_uid;
   `,
+  // v5: categories that fit typical Indian spending (fixed ids, like the originals).
+  `
+  INSERT OR IGNORE INTO categories (id, name, icon, color, sort, updated_at, dirty) VALUES
+    ('cat_subscriptions', 'Subscriptions', '🔁', '#0e7490', 9, 0, 0),
+    ('cat_investments', 'Investments & insurance', '📈', '#8a5a2b', 10, 0, 0);
+  UPDATE categories SET sort = 11 WHERE id = 'cat_other' AND updated_at = 0;
+  `,
 ];
 
 /** Fixed ids so two phones seeding defaults don't create duplicates after syncing. */

@@ -10,6 +10,8 @@ import { supabaseHost, supabaseUrlProblem } from './supabaseUrl.ts';
 import { classify, detectAccount, detectHolder, holderVariants, parseStatementText, statementEndDate } from './statementParser.ts';
 import { daysElapsed, isLatest, periodContaining, periodLabel, selectedBucketIndex, shiftPeriod, trendBuckets } from './period.ts';
 import { fromSharedExpense, fromSharedSettlement, involvesAccounts, missingFriends, toSharedExpense, toSharedSettlement } from './sharing.ts';
+import { proposeCategories } from './organise.ts';
+import { filterEntries } from './filters.ts';
 
 test('formatINR uses Indian digit grouping', () => {
   assert.equal(formatINR(1234567), '₹12,34,567');
@@ -342,7 +344,7 @@ test('statement parser: HDFC savings account layout', () => {
       ['2026-04-11', 51, 'debit', 'Dhram', 'cat_other', 'spend'], // long digits in the narration must not drop the row
       ['2026-05-01', 2808, 'debit', 'Card bill payment (IndusInd)', 'cat_other', 'transfer'],
       ['2026-05-05', 15000, 'debit', 'Own account transfer', 'cat_other', 'transfer'],
-      ['2026-05-06', 5000, 'credit', 'Zerodha', 'cat_other', 'transfer'],
+      ['2026-05-06', 5000, 'credit', 'Zerodha', 'cat_investments', 'transfer'],
       ['2026-05-07', 120, 'credit', 'Dividend: Acme Infra Projects', 'cat_other', 'spend'],
       ['2026-06-30', 210.5, 'credit', 'Interest', 'cat_other', 'spend'],
     ],
@@ -531,4 +533,47 @@ test('sharing: settle-ups flip direction for the other person', () => {
   assert.deepEqual(fromSharedSettlement(row, 'uid-a'), { friendUid: 'uid-b', friendName: 'Bala', direction: 'received' });
   assert.deepEqual(fromSharedSettlement(row, 'uid-b'), { friendUid: 'uid-a', friendName: 'Asha', direction: 'paid' });
   assert.equal(fromSharedSettlement(row, 'uid-x'), null);
+});
+
+test('categories: subscriptions and investments & insurance', () => {
+  assert.equal(classify('Netflix').category, 'cat_subscriptions');
+  assert.equal(classify('Apple Media Services').category, 'cat_subscriptions');
+  assert.equal(classify('ANTHROPIC* CLAUDE SUB SAN FRANCISCO CA').category, 'cat_subscriptions');
+  assert.equal(classify('The New India Assurance C').category, 'cat_investments');
+  assert.deepEqual(classify('ZERODHA BROKING'), { description: 'Zerodha', category: 'cat_investments', transfer: true });
+  assert.equal(classify('AXIS MUTUAL FUND REDEMPTI').category, 'cat_investments');
+  assert.equal(classify('HOME LOAN EMI').category, 'cat_other'); // loans stay transfers, not investments
+});
+
+test('organise: only entries in Other / uncategorised are moved, and only to existing categories', () => {
+  const cats = ['cat_food', 'cat_transport', 'cat_subscriptions', 'cat_other'];
+  const changes = proposeCategories(
+    [
+      { id: '1', note: 'Netflix', amount: 649, categoryId: 'cat_other' },
+      { id: '2', note: 'Uber', amount: 230, categoryId: null },
+      { id: '3', note: 'Swiggy', amount: 400, categoryId: 'cat_shopping' }, // chosen by you: kept
+      { id: '4', note: 'Asha Sharma', amount: 500, categoryId: 'cat_other' }, // no rule: kept
+      { id: '5', note: 'Zerodha', amount: 1000, categoryId: 'cat_other' }, // investments category missing here: kept
+      { id: '6', note: '', amount: 10, categoryId: null },
+    ],
+    cats,
+  );
+  assert.deepEqual(changes.map((c) => [c.id, c.from, c.to]), [
+    ['1', 'cat_other', 'cat_subscriptions'],
+    ['2', null, 'cat_transport'],
+  ]);
+});
+
+test('filters: several accounts at once, one category', () => {
+  const rows = [
+    { id: 'a', accountId: 'hsbc', categoryId: 'cat_food' },
+    { id: 'b', accountId: 'axis', categoryId: 'cat_food' },
+    { id: 'c', accountId: 'icici', categoryId: 'cat_travel' },
+    { id: 'd', accountId: null, categoryId: null },
+  ];
+  const ids = (f: Parameters<typeof filterEntries>[1]) => filterEntries(rows, f).map((r) => r.id);
+  assert.deepEqual(ids({ accountIds: [], categoryId: null }), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids({ accountIds: ['hsbc', 'icici'], categoryId: null }), ['a', 'c']);
+  assert.deepEqual(ids({ accountIds: ['hsbc', 'axis'], categoryId: 'cat_food' }), ['a', 'b']);
+  assert.deepEqual(ids({ accountIds: [], categoryId: '' }), ['d']);
 });

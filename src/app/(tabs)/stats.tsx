@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useQuery } from '../../lib/store';
-import { listCategories, spendByCategoryBetween, spendByRanges } from '../../db/repo';
+import { listAccounts, listCategories, spendByCategoryBetween, spendByRanges } from '../../db/repo';
 import { today } from '../../lib/dates';
 import { formatINR, round2 } from '../../lib/money';
 import {
@@ -16,6 +16,8 @@ import {
 import { Card, Empty, SectionTitle, styles } from '../../components/ui';
 import { CategoryBars, TrendBars } from '../../components/charts';
 import { PeriodSwitcher } from '../../components/PeriodSwitcher';
+import { AccountFilter } from '../../components/Filters';
+import { openCategory } from '../../lib/navigation';
 
 const PREVIOUS: Record<Period['kind'], string> = {
   week: 'last week',
@@ -26,18 +28,20 @@ const PREVIOUS: Record<Period['kind'], string> = {
 
 export default function StatsScreen() {
   const [period, setPeriod] = useState<Period>(() => periodContaining('month', today()));
+  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const accounts = useQuery(listAccounts, [], []);
   const prev = useMemo(() => shiftPeriod(period, -1), [period]);
   const buckets = useMemo(() => trendBuckets(period), [period]);
 
   const categories = useQuery(listCategories, [], []);
   const byCat = useQuery(
-    (db) => spendByCategoryBetween(db, period.start, period.end),
-    [period.start, period.end],
+    (db) => spendByCategoryBetween(db, period.start, period.end, accountIds),
+    [period.start, period.end, accountIds.join()],
     {} as Record<string, number>,
   );
   const totals = useQuery(
-    (db) => spendByRanges(db, [...buckets, { key: '__prev', start: prev.start, end: prev.end }]),
-    [buckets.map((b) => b.key).join(), prev.start, prev.end],
+    (db) => spendByRanges(db, [...buckets, { key: '__prev', start: prev.start, end: prev.end }], accountIds),
+    [buckets.map((b) => b.key).join(), prev.start, prev.end, accountIds.join()],
     {} as Record<string, number>,
   );
 
@@ -66,6 +70,7 @@ export default function StatsScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <PeriodSwitcher period={period} onChange={setPeriod} />
+      <AccountFilter accounts={accounts} selected={accountIds} onChange={setAccountIds} />
 
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <Card style={{ flex: 1 }}>
@@ -86,7 +91,13 @@ export default function StatsScreen() {
       </View>
 
       <SectionTitle>By category</SectionTitle>
-      <Card>{rows.length ? <CategoryBars rows={rows} /> : <Empty title="Nothing spent in this period" />}</Card>
+      <Card>
+        {rows.length ? (
+          <CategoryBars rows={rows} onPress={(key) => openCategory(key === 'none' ? '' : key, period, accountIds)} />
+        ) : (
+          <Empty title="Nothing spent in this period" />
+        )}
+      </Card>
 
       <SectionTitle>Over time</SectionTitle>
       <Card>

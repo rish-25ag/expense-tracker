@@ -45,7 +45,8 @@ export interface Account {
   id: string;
   name: string; // e.g. "Axis Card ••1234"
   bank: string;
-  kind: 'card' | 'bank';
+  /** card / bank: found in a statement; other: added by you (e.g. Cash, UPI). */
+  kind: 'card' | 'bank' | 'other';
   last4: string;
 }
 
