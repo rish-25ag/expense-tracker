@@ -27,6 +27,7 @@ const COLUMNS: Record<SyncedTable, string[]> = {
     'account_id',
     'to_account_id',
     'shared',
+    'refund_for',
   ],
   people: ['name', 'friend_uid', 'email'],
   budgets: ['category_id', 'amount'],

@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { useQuery } from '../lib/store';
 import { listAccounts, listCategories, listPeople } from '../db/repo';
 import { myShare } from '../lib/split';
+import { creditLeft, spentShare } from '../lib/refunds';
 import { formatINR, round2 } from '../lib/money';
 import { dayLabel } from '../lib/dates';
 import { ME, type Expense } from '../lib/types';
@@ -41,8 +42,9 @@ export function ExpenseList({
     return [...byDay.entries()].map(([date, data]) => ({
       date,
       data,
-      spent: round2(data.filter((e) => e.type === 'expense').reduce((a, e) => a + myShare(e), 0)),
-      credited: round2(data.filter((e) => e.type === 'credit').reduce((a, e) => a + e.amount, 0)),
+      // Money that came back is taken off the expense and doesn't count as a credit.
+      spent: round2(data.reduce((a, e) => a + spentShare(e), 0)),
+      credited: round2(data.reduce((a, e) => a + creditLeft(e), 0)),
       moved: round2(data.filter((e) => e.type === 'transfer').reduce((a, e) => a + e.amount, 0)),
     }));
   }, [expenses]);
@@ -75,6 +77,10 @@ export function ExpenseList({
         const payer =
           e.paidBy === ME ? 'You' : isExternal(e.paidBy) ? externalName(e.paidBy) : (nameById[e.paidBy] ?? 'Someone');
         const isCredit = e.type === 'credit';
+        const refunded = e.refunded ?? 0;
+        const net = spentShare(e);
+        const linked = e.refundAllocated ?? 0;
+        const left = creditLeft(e);
         if (e.type === 'transfer') {
           const side = (aid: string | null | undefined) => (aid ? (acctById[aid]?.name ?? 'Account') : 'Outside');
           return (
@@ -128,17 +134,36 @@ export function ExpenseList({
                     {e.note || cat?.name || 'Expense'}
                   </Text>
                   <Text style={styles.muted} numberOfLines={1}>
-                    {isCredit ? 'Credit' : (cat?.name ?? 'Uncategorised')}
+                    {isCredit
+                      ? linked > 0
+                        ? left > 0
+                          ? '↩ Part refund'
+                          : '↩ Money back'
+                        : 'Credit'
+                      : (cat?.name ?? 'Uncategorised')}
+                    {!isCredit && refunded > 0 ? ` · ↩ ${formatINR(refunded)} back` : ''}
                     {split ? ` · split ${e.shares.length} ways · ${payer} paid` : ''}
                     {e.shared ? ' · 👥' : ''}
                     {showAccount && e.accountId ? ` · ${acctById[e.accountId]?.name ?? ''}` : ''}
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={{ fontSize: 16, fontWeight: '600', color: isCredit ? colors.success : colors.text }}>
-                    {isCredit ? `+${formatINR(e.amount)}` : formatINR(mine)}
+                  <Text
+                    style={{
+                      fontSize: 16,
+                      fontWeight: '600',
+                      color: isCredit ? (left > 0 ? colors.success : colors.muted) : colors.text,
+                    }}
+                  >
+                    {isCredit ? (left > 0 ? `+${formatINR(left)}` : formatINR(e.amount)) : formatINR(net)}
                   </Text>
-                  {split ? <Text style={styles.muted}>of {formatINR(e.amount)}</Text> : null}
+                  {isCredit && linked > 0 && left > 0 ? (
+                    <Text style={styles.muted}>of {formatINR(e.amount)}</Text>
+                  ) : !isCredit && (split || refunded > 0) ? (
+                    <Text style={styles.muted}>
+                      {refunded > 0 ? `was ${formatINR(mine)}` : `of ${formatINR(e.amount)}`}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
             </Card>

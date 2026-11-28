@@ -35,7 +35,7 @@ export interface TransferProposal {
 }
 
 type Entry = Pick<Expense, 'id' | 'type' | 'amount' | 'note' | 'date' | 'accountId' | 'shares'> &
-  Partial<Pick<Expense, 'toAccountId' | 'shared'>>;
+  Partial<Pick<Expense, 'toAccountId' | 'shared' | 'refundFor' | 'refunded'>>;
 
 const dayNumber = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
 const cents = (n: number) => Math.round(n * 100);
@@ -65,7 +65,10 @@ function inSide(e: Entry): string | null {
  * Split and shared entries are never touched.
  */
 export function findTransfers(entries: Entry[]): TransferProposal[] {
-  const eligible = entries.filter((e) => !e.shared && e.shares.length === 0);
+  // Credits that are money back for an expense, and expenses with money back, aren't transfers.
+  const eligible = entries.filter(
+    (e) => !e.shared && e.shares.length === 0 && !e.refundFor?.length && !(e.refunded ?? 0),
+  );
   const flagged = (e: Entry) => e.type === 'transfer' || isTransferNote(e.note);
   const used = new Set<string>();
   const out: TransferProposal[] = [];

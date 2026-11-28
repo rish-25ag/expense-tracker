@@ -4,7 +4,7 @@ import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import { findOrCreateCategory, listAccounts, listCategories, listExpenses, listPeople, saveExpense } from '../db/repo';
 import { parseExpenseCSV, toCSV } from './csv';
-import { myShare } from './split';
+import { spentShare } from './refunds';
 import { ME } from './types';
 import { today } from './dates';
 
@@ -20,12 +20,12 @@ export async function exportCSV(db: SQLiteDatabase): Promise<number> {
   const cat = Object.fromEntries(categories.map((c) => [c.id, c.name]));
   const name = (id: string) => (id === ME ? 'Me' : (people.find((p) => p.id === id)?.name ?? 'Unknown'));
   const csv = toCSV(
-    ['Date', 'Type', 'Amount', 'My Share', 'Category', 'Note', 'Account', 'Paid By', 'Split With'],
+    ['Date', 'Type', 'Amount', 'My Share', 'Category', 'Note', 'Account', 'Paid By', 'Split With', 'Money Back'],
     expenses.map((e) => [
       e.date,
       e.type === 'credit' ? 'Credit' : e.type === 'transfer' ? 'Transfer' : 'Expense',
       e.amount.toFixed(2),
-      (e.type === 'expense' ? myShare(e) : 0).toFixed(2),
+      spentShare(e).toFixed(2),
       e.categoryId ? (cat[e.categoryId] ?? '') : '',
       e.note,
       e.type === 'transfer'
@@ -35,6 +35,8 @@ export async function exportCSV(db: SQLiteDatabase): Promise<number> {
           : '',
       name(e.paidBy),
       e.shares.map((s) => `${name(s.personId)}: ${s.amount.toFixed(2)}`).join('; '),
+      // Expenses: how much came back (My Share is after it). Credits: how much is money back for expenses.
+      (e.type === 'expense' ? (e.refunded ?? 0) : e.type === 'credit' ? (e.refundAllocated ?? 0) : 0).toFixed(2),
     ]),
   );
   const file = new File(Paths.cache, `expenses-${today()}.csv`);

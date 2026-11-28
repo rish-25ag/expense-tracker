@@ -35,6 +35,7 @@ import {
 import { proposeCategories } from './organise.ts';
 import { filterEntries } from './filters.ts';
 import { findTransfers, isTransferNote } from './transfers.ts';
+import { annotateRefunds, creditLeft, findRefunds, samePayee, spentShare } from './refunds.ts';
 
 test('formatINR uses Indian digit grouping', () => {
   assert.equal(formatINR(1234567), '₹12,34,567');
@@ -811,4 +812,54 @@ test('filters: a transfer matches either of its accounts', () => {
   const t = { accountId: 'hdfc', toAccountId: 'axis', categoryId: null };
   assert.equal(filterEntries([t], { accountIds: ['axis'], categoryId: null }).length, 1);
   assert.equal(filterEntries([t], { accountIds: ['icici'], categoryId: null }).length, 0);
+});
+
+test('refunds: payee names', () => {
+  assert.equal(samePayee('Asha', 'Asha Verma'), true);
+  assert.equal(samePayee('Foodo', 'Foodo Mart'), true);
+  assert.equal(samePayee('Ravi Kumar', 'Ravi Shah'), false);
+  assert.equal(samePayee('The Book Shop', 'The Tile Co'), false);
+});
+
+test('refunds: find money that came back (invented data)', () => {
+  let n = 0;
+  const e = (type: 'expense' | 'credit', amount: number, date: string, note: string, accountId: string) => ({
+    id: `${type[0]}${++n}`, type, amount, date, note, accountId, paidBy: 'me', shares: [] as { personId: string; amount: number }[],
+  });
+  const flight = e('expense', 6344, '2026-07-03', 'TripBooker', 'card');
+  const friendBack = e('credit', 6344, '2026-07-03', 'Neha Rao', 'bank'); // friend repays the booking
+  const food = e('expense', 650, '2026-04-14', 'Foodo', 'card');
+  const partial = e('credit', 120.5, '2026-04-14', 'Foodo', 'card'); // partial refund
+  const upi = e('expense', 350, '2026-11-23', 'Kiran Das', 'bank');
+  const rev = e('credit', 350, '2026-11-23', 'Reversal', 'bank');
+  const loan1 = e('expense', 67500, '2026-08-14', 'Vikram Jain', 'bank');
+  const loan2 = e('expense', 67500, '2026-08-14', 'Vikram Jain', 'bank2');
+  const loanBack = e('credit', 135000, '2026-08-18', 'Vikram Jain', 'bank');
+  const salary = e('credit', 90000, '2026-08-25', 'Salary Credit Acme', 'bank');
+  const late = e('expense', 3000, '2026-06-01', 'Rent', 'bank');
+  const round = e('credit', 3000, '2026-06-20', 'Someone Else', 'bank'); // round amount, other name: not matched
+  const old = e('expense', 999.5, '2026-01-01', 'Shop', 'bank');
+  const tooLate = e('credit', 999.5, '2026-04-01', 'Shop', 'bank'); // 90 days later: not matched
+  const all = [flight, friendBack, food, partial, upi, rev, loan1, loan2, loanBack, salary, late, round, old, tooLate];
+  const ps = findRefunds(all);
+  const by = Object.fromEntries(ps.map((p) => [p.creditId, p]));
+  assert.deepEqual([by[friendBack.id].parts, by[friendBack.id].confidence], [[{ id: flight.id, amount: 6344 }], 'medium']);
+  assert.deepEqual([by[partial.id].parts, by[partial.id].confidence], [[{ id: food.id, amount: 120.5 }], 'medium']);
+  assert.deepEqual([by[rev.id].parts, by[rev.id].confidence], [[{ id: upi.id, amount: 350 }], 'high']);
+  assert.deepEqual(by[loanBack.id].parts.map((x) => x.amount), [67500, 67500]);
+  assert.ok(!by[salary.id] && !by[round.id] && !by[tooLate.id]);
+  assert.equal(findRefunds(all, [rev.id]).some((p) => p.creditId === rev.id), false, 'dismissed');
+
+  // Netting: the expense shrinks, the linked part of the credit stops counting.
+  const linked = annotateRefunds(
+    [food, partial, flight],
+    [{ creditId: partial.id, parts: [{ id: food.id, amount: 120.5 }] }, { creditId: 'gone', parts: [{ id: 'deleted', amount: 5 }] }],
+    new Set([food.id, flight.id]),
+  );
+  assert.equal(spentShare(linked[0]), 529.5);
+  assert.equal(creditLeft(linked[1]), 0);
+  assert.equal(spentShare(linked[2]), 6344);
+  // An expense never goes below zero; the unlinked rest of a credit still counts.
+  assert.equal(spentShare({ ...food, refunded: 900 }), 0);
+  assert.equal(creditLeft({ type: 'credit', amount: 1000, refundAllocated: 400 }), 600);
 });

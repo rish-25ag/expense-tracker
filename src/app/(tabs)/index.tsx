@@ -2,8 +2,15 @@ import { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '../../lib/store';
-import { listAccounts, listBudgets, listCategories, listExpensesBetween } from '../../db/repo';
-import { myShare } from '../../lib/split';
+import {
+  dismissedRefunds,
+  listAccounts,
+  listBudgets,
+  listCategories,
+  listExpenses,
+  listExpensesBetween,
+} from '../../db/repo';
+import { creditLeft, findRefunds, spentShare } from '../../lib/refunds';
 import { formatINR, round2 } from '../../lib/money';
 import { today } from '../../lib/dates';
 import { periodContaining, periodLabel, type Period } from '../../lib/period';
@@ -27,6 +34,12 @@ export default function ExpensesScreen() {
     [] as Expense[],
   );
   const categories = useQuery(listCategories, [], []);
+  // Credits that look like money back for an expense and haven't been reviewed yet.
+  const refundsToReview = useQuery(
+    async (db) => findRefunds(await listExpenses(db), await dismissedRefunds(db)).length,
+    [],
+    0,
+  );
   const budgets = useQuery(listBudgets, [], []);
   const accounts = useQuery(listAccounts, [], []);
   const acctById = useMemo(() => Object.fromEntries(accounts.map((a) => [a.id, a])), [accounts]);
@@ -58,12 +71,13 @@ export default function ExpensesScreen() {
     let t = 0;
     let c = 0;
     for (const e of expenses) {
-      // Credits are shown, but never count as spending.
+      // Credits are shown, but never count as spending; money that came back for an
+      // expense is taken off that expense instead of counting as a credit.
       if (e.type === 'credit') {
-        c += e.amount;
+        c += creditLeft(e);
         continue;
       }
-      const s = myShare(e);
+      const s = spentShare(e);
       t += s;
       if (e.categoryId) byCat[e.categoryId] = (byCat[e.categoryId] ?? 0) + s;
     }
@@ -115,6 +129,16 @@ export default function ExpensesScreen() {
             </View>
             <PeriodSwitcher period={period} onChange={setPeriod} />
             <AccountFilter accounts={accounts} selected={accountIds} onChange={setAccountIds} />
+            {!transfersView && refundsToReview > 0 ? (
+              <Pressable onPress={() => router.push('/refunds')} accessibilityRole="button">
+                <View style={{ backgroundColor: colors.warningSoft, borderRadius: 10, padding: 12 }}>
+                  <Text style={{ color: colors.warning, fontWeight: '600' }}>
+                    ↩ {refundsToReview} credit{refundsToReview === 1 ? '' : 's'} may be money back for an expense.
+                    Review ›
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
             {transfersView ? null : (
               <CategoryFilter categories={categories} selected={categoryId} onChange={setCategoryId} />
             )}

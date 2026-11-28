@@ -92,6 +92,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE expenses ADD COLUMN to_account_id TEXT;
   `,
+  // v7: money that came back. On a credit, JSON [{id, amount}] of the expenses it refunds.
+  `
+  ALTER TABLE expenses ADD COLUMN refund_for TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /** Fixed ids so two phones seeding defaults don't create duplicates after syncing. */

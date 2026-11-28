@@ -3,7 +3,16 @@ import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useApp, useQuery } from '../lib/store';
-import { ensureAccount, listCategories, listExpenses, mergeTransferPairs, saveExpense } from '../db/repo';
+import {
+  applyRefunds,
+  dismissedRefunds,
+  ensureAccount,
+  listCategories,
+  listExpenses,
+  mergeTransferPairs,
+  saveExpense,
+} from '../db/repo';
+import { findRefunds } from '../lib/refunds';
 import { ParseError, parseStatementPdf, pickStatementPdf, type PickedPdf } from '../lib/statement';
 import type { StatementAccount } from '../lib/statementParser';
 import { buildReview, type ReviewRow } from '../lib/statementReview';
@@ -92,11 +101,12 @@ export default function StatementImportScreen() {
     setSaving(true);
     try {
       const other = catById.cat_other?.id ?? null;
+      const added = new Set<string>();
       await db.withTransactionAsync(async () => {
         if (account) await ensureAccount(db, account);
         for (const r of selected) {
           const isTransfer = r.type === 'transfer';
-          await saveExpense(db, {
+          const newId = await saveExpense(db, {
             type: r.type,
             // A transfer read from this statement: money left it (debit) or arrived in it (credit).
             accountId: isTransfer && r.direction === 'credit' ? null : (account?.id ?? null),
@@ -108,17 +118,30 @@ export default function StatementImportScreen() {
             paidBy: ME,
             shares: [],
           });
+          added.add(newId);
         }
       });
       // The other half may already be in from another statement (e.g. the bank side of a card bill).
       await mergeTransferPairs(db);
+      // Sure refunds (reversals, same payee sending the same amount back) that involve this
+      // statement are linked now; less certain ones wait in Settings -> Find refunds.
+      const sure = findRefunds(await listExpenses(db), await dismissedRefunds(db)).filter(
+        (p) => p.confidence === 'high' && (added.has(p.creditId) || p.parts.some((x) => added.has(x.id))),
+      );
+      await applyRefunds(db, sure);
       changed();
       const parts = [];
       if (nExpenses) parts.push(`${nExpenses} expense${nExpenses === 1 ? '' : 's'} (${formatINR(total('expense'))})`);
       if (nCredits) parts.push(`${nCredits} credit${nCredits === 1 ? '' : 's'} (${formatINR(total('credit'))})`);
       if (nTransfers)
         parts.push(`${nTransfers} transfer${nTransfers === 1 ? '' : 's'} (${formatINR(total('transfer'))})`);
-      Alert.alert('Statement imported', `Added ${parts.join(', ')}${account ? ` to ${account.name}` : ''}.`);
+      Alert.alert(
+        'Statement imported',
+        `Added ${parts.join(', ')}${account ? ` to ${account.name}` : ''}.` +
+          (sure.length
+            ? ` Linked ${sure.length} refund${sure.length === 1 ? '' : 's'} to the payments they came back for.`
+            : ''),
+      );
       router.back();
     } catch (e) {
       Alert.alert('Import failed', String(e));

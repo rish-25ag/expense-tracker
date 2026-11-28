@@ -11,7 +11,7 @@ import {
   type Settlement,
   type Share,
 } from '../lib/types';
-import { myShare } from '../lib/split';
+import { annotateRefunds, parseRefundFor, spentShare, type RefundPart, type RefundProposal } from '../lib/refunds';
 import { findTransfers, type TransferProposal } from '../lib/transfers';
 import { round2 } from '../lib/money';
 
@@ -91,6 +91,7 @@ interface ExpenseRow {
   account_id: string | null;
   to_account_id: string | null;
   shared: number;
+  refund_for: string;
 }
 
 const toExpense = (r: ExpenseRow): Expense => ({
@@ -105,9 +106,34 @@ const toExpense = (r: ExpenseRow): Expense => ({
   paidBy: r.paid_by,
   shares: JSON.parse(r.shares) as Share[],
   shared: r.shared === 1,
+  refundFor: parseRefundFor(r.refund_for),
 });
 
-const EXPENSE_COLS = 'id, amount, category_id, note, date, paid_by, shares, type, account_id, to_account_id, shared';
+const EXPENSE_COLS =
+  'id, amount, category_id, note, date, paid_by, shares, type, account_id, to_account_id, shared, refund_for';
+
+/**
+ * Adds refund info: on expenses how much came back (`refunded`), on credits how much of
+ * them is linked to existing expenses (`refundAllocated`). Refunds may be in another period.
+ */
+async function withRefunds(db: SQLiteDatabase, list: Expense[]): Promise<Expense[]> {
+  const links = (
+    await db.getAllAsync<{ id: string; refund_for: string }>(
+      "SELECT id, refund_for FROM expenses WHERE deleted = 0 AND type = 'credit' AND refund_for != ''",
+    )
+  ).map((l) => ({ creditId: l.id, parts: parseRefundFor(l.refund_for) }));
+  const targets = [...new Set(links.flatMap((l) => l.parts.map((p) => p.id)))];
+  const existing = new Set<string>();
+  for (let i = 0; i < targets.length; i += 500) {
+    const chunk = targets.slice(i, i + 500);
+    const rows = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM expenses WHERE deleted = 0 AND type = 'expense' AND id IN (${chunk.map(() => '?').join(',')})`,
+      chunk,
+    );
+    for (const r of rows) existing.add(r.id);
+  }
+  return annotateRefunds(list, links, existing);
+}
 
 /** month = 'YYYY-MM'; omit for all expenses. Newest first. */
 export async function listExpenses(db: SQLiteDatabase, month?: string): Promise<Expense[]> {
@@ -120,7 +146,7 @@ export async function listExpenses(db: SQLiteDatabase, month?: string): Promise<
     : await db.getAllAsync<ExpenseRow>(
         `SELECT ${EXPENSE_COLS} FROM expenses WHERE deleted = 0 ORDER BY date DESC, updated_at DESC`,
       );
-  return rows.map(toExpense);
+  return withRefunds(db, rows.map(toExpense));
 }
 
 /** Entries dated from `start` to `end` (inclusive, YYYY-MM-DD). Newest first. */
@@ -131,7 +157,7 @@ export async function listExpensesBetween(db: SQLiteDatabase, start: string, end
     start,
     end,
   );
-  return rows.map(toExpense);
+  return withRefunds(db, rows.map(toExpense));
 }
 
 /** Spend per category from `start` to `end`, counting only my share of split bills (credits excluded). */
@@ -147,7 +173,7 @@ export async function spendByCategoryBetween(
     if (e.type !== 'expense') continue;
     if (accountIds.length && !(e.accountId && accountIds.includes(e.accountId))) continue;
     const k = e.categoryId ?? '';
-    out[k] = round2((out[k] ?? 0) + myShare(e));
+    out[k] = round2((out[k] ?? 0) + spentShare(e));
   }
   return out;
 }
@@ -166,14 +192,14 @@ export async function spendByRanges(
   for (const e of await listExpensesBetween(db, from, to)) {
     if (e.type !== 'expense') continue;
     if (accountIds.length && !(e.accountId && accountIds.includes(e.accountId))) continue;
-    for (const r of ranges) if (e.date >= r.start && e.date <= r.end) out[r.key] = round2(out[r.key] + myShare(e));
+    for (const r of ranges) if (e.date >= r.start && e.date <= r.end) out[r.key] = round2(out[r.key] + spentShare(e));
   }
   return out;
 }
 
 export async function getExpense(db: SQLiteDatabase, id: string): Promise<Expense | null> {
   const r = await db.getFirstAsync<ExpenseRow>(`SELECT ${EXPENSE_COLS} FROM expenses WHERE id = ? AND deleted = 0`, id);
-  return r ? toExpense(r) : null;
+  return r ? (await withRefunds(db, [toExpense(r)]))[0] : null;
 }
 
 export async function listExpensesWithPerson(db: SQLiteDatabase, personId: string): Promise<Expense[]> {
@@ -207,7 +233,8 @@ export async function saveExpense(db: SQLiteDatabase, e: Omit<Expense, 'id'> & {
     `INSERT INTO expenses (id, amount, category_id, note, date, paid_by, shares, type, account_id, to_account_id,
        shared, shared_dirty, updated_at, deleted, dirty)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
-     ON CONFLICT(id) DO UPDATE SET amount = excluded.amount, category_id = excluded.category_id,
+     ON CONFLICT(id) DO UPDATE SET refund_for = CASE WHEN excluded.type = 'credit' THEN expenses.refund_for ELSE '' END,
+       amount = excluded.amount, category_id = excluded.category_id,
        note = excluded.note, date = excluded.date, paid_by = excluded.paid_by, shares = excluded.shares,
        type = excluded.type, account_id = excluded.account_id, to_account_id = excluded.to_account_id,
        shared = MAX(expenses.shared, excluded.shared), shared_dirty = MAX(expenses.shared, excluded.shared),
@@ -270,6 +297,58 @@ export async function applyTransfers(db: SQLiteDatabase, proposals: TransferProp
   });
 }
 
+/** Links credits to the expenses they are money back for (see lib/refunds.ts). */
+export async function applyRefunds(db: SQLiteDatabase, proposals: Pick<RefundProposal, 'creditId' | 'parts'>[]) {
+  const t = now();
+  await db.withTransactionAsync(async () => {
+    for (const p of proposals) {
+      await db.runAsync(
+        "UPDATE expenses SET refund_for = ?, updated_at = ?, dirty = 1 WHERE id = ? AND type = 'credit'",
+        JSON.stringify(p.parts.map((x) => ({ id: x.id, amount: x.amount }))),
+        t,
+        p.creditId,
+      );
+    }
+  });
+}
+
+/** Unlinks a refund: the credit counts as a credit again and the expense in full. */
+export async function unlinkRefund(db: SQLiteDatabase, creditId: string, keep: RefundPart[] = []) {
+  await db.runAsync(
+    'UPDATE expenses SET refund_for = ?, updated_at = ?, dirty = 1 WHERE id = ?',
+    keep.length ? JSON.stringify(keep) : '',
+    now(),
+    creditId,
+  );
+}
+
+/** Credits linked as money back for an expense. */
+export async function refundsOf(db: SQLiteDatabase, expenseId: string): Promise<{ credit: Expense; amount: number }[]> {
+  const rows = await db.getAllAsync<ExpenseRow>(
+    `SELECT ${EXPENSE_COLS} FROM expenses WHERE deleted = 0 AND type = 'credit' AND refund_for LIKE ?`,
+    `%"${expenseId}"%`,
+  );
+  return rows
+    .map(toExpense)
+    .map((credit) => ({ credit, amount: credit.refundFor?.find((p) => p.id === expenseId)?.amount ?? 0 }))
+    .filter((r) => r.amount > 0);
+}
+
+const DISMISSED_REFUNDS = 'refunds_dismissed';
+/** Credits you said are not refunds (kept on this phone only). */
+export async function dismissedRefunds(db: SQLiteDatabase): Promise<string[]> {
+  try {
+    return JSON.parse((await getMeta(db, DISMISSED_REFUNDS)) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+export async function dismissRefunds(db: SQLiteDatabase, creditIds: string[]) {
+  if (!creditIds.length) return;
+  const all = new Set([...(await dismissedRefunds(db)), ...creditIds]);
+  await setMeta(db, DISMISSED_REFUNDS, JSON.stringify([...all]));
+}
+
 /** Merges one-sided transfers that are two halves of the same move (e.g. bank and card statements). */
 export async function mergeTransferPairs(db: SQLiteDatabase): Promise<number> {
   const pairs = findTransfers(await listExpenses(db)).filter((p) => p.removeId && p.bothTransfers);
@@ -292,7 +371,7 @@ export async function spendByCategory(db: SQLiteDatabase, month: string): Promis
   for (const e of await listExpenses(db, month)) {
     if (e.type !== 'expense') continue;
     const k = e.categoryId ?? '';
-    out[k] = round2((out[k] ?? 0) + myShare(e));
+    out[k] = round2((out[k] ?? 0) + spentShare(e));
   }
   return out;
 }
@@ -305,10 +384,9 @@ export async function spendByMonth(db: SQLiteDatabase, months: string[]): Promis
     months,
   );
   const out: Record<string, number> = Object.fromEntries(months.map((m) => [m, 0]));
-  for (const r of rows) {
-    const e = toExpense(r);
+  for (const e of await withRefunds(db, rows.map(toExpense))) {
     const m = e.date.slice(0, 7);
-    out[m] = round2(out[m] + myShare(e));
+    out[m] = round2(out[m] + spentShare(e));
   }
   return out;
 }

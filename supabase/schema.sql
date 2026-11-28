@@ -252,4 +252,8 @@ alter table public.expenses add column if not exists to_account_id text;
 alter table public.expenses drop constraint if exists expenses_type_check;
 alter table public.expenses add constraint expenses_type_check check (type in ('expense', 'credit', 'transfer'));
 
+-- ---------- v6: money that came back ----------
+-- On a credit: JSON [{"id": <expense id>, "amount": n}] of the expenses it is a refund / repayment for.
+alter table public.expenses add column if not exists refund_for text not null default '';
+
 notify pgrst, 'reload schema';

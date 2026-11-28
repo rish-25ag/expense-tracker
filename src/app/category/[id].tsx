@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useQuery } from '../../lib/store';
 import { listAccounts, listBudgets, listCategories, listExpensesBetween } from '../../db/repo';
-import { myShare } from '../../lib/split';
+import { creditLeft, spentShare } from '../../lib/refunds';
 import { formatINR, round2 } from '../../lib/money';
 import { today } from '../../lib/dates';
 import { periodContaining, periodLabel, type Period, type PeriodKind } from '../../lib/period';
@@ -48,8 +48,8 @@ export default function CategoryScreen() {
       ),
     [all, accountIds, categoryId],
   );
-  const spent = round2(expenses.filter((e) => e.type === 'expense').reduce((a, e) => a + myShare(e), 0));
-  const credited = round2(expenses.filter((e) => e.type === 'credit').reduce((a, e) => a + e.amount, 0));
+  const spent = round2(expenses.reduce((a, e) => a + spentShare(e), 0));
+  const credited = round2(expenses.reduce((a, e) => a + creditLeft(e), 0));
   const budget =
     period.kind === 'month' && accountIds.length === 0 ? budgets.find((b) => b.categoryId === categoryId) : undefined;
 

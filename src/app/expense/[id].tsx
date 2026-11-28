@@ -11,6 +11,8 @@ import {
   listBudgets,
   listCategories,
   listPeople,
+  refundsOf,
+  unlinkRefund,
   savePerson,
   saveExpense,
   spendByCategory,
@@ -61,6 +63,43 @@ export default function ExpenseEditor() {
   const [mode, setMode] = useState<SplitMode>('equal');
   const [custom, setCustom] = useState<Record<string, string>>({});
   const [newPerson, setNewPerson] = useState('');
+  // Money-back links: on an expense, the credits that came back for it; on a credit, the expenses it's for.
+  const links = useQuery(
+    async (db) => {
+      if (isNew) return [];
+      const e = await getExpense(db, id);
+      if (!e) return [];
+      if (e.type === 'expense') {
+        return (await refundsOf(db, id)).map((r) => ({
+          key: r.credit.id,
+          label: `+${formatINR(r.amount)} from ${r.credit.note || 'a credit'} · ${r.credit.date}`,
+          unlink: () =>
+            unlinkRefund(
+              db,
+              r.credit.id,
+              (r.credit.refundFor ?? []).filter((p) => p.id !== id),
+            ),
+        }));
+      }
+      if (e.type === 'credit') {
+        const parts = e.refundFor ?? [];
+        const targets = await Promise.all(parts.map((p) => getExpense(db, p.id)));
+        return parts.map((p, i) => ({
+          key: p.id,
+          label: `${formatINR(p.amount)} back for ${targets[i]?.note || 'an expense'} · ${targets[i]?.date ?? 'deleted'}`,
+          unlink: () =>
+            unlinkRefund(
+              db,
+              id,
+              parts.filter((x) => x.id !== p.id),
+            ),
+        }));
+      }
+      return [];
+    },
+    [id],
+    [] as { key: string; label: string; unlink: () => Promise<void> }[],
+  );
 
   useEffect(() => {
     if (isNew) return;
@@ -230,6 +269,30 @@ export default function ExpenseEditor() {
             />
           </View>
         </Card>
+
+        {links.length ? (
+          <Card>
+            <Text style={styles.label}>{type === 'credit' ? '↩ Money back for' : '↩ Money that came back'}</Text>
+            <Text style={styles.muted}>
+              {type === 'credit'
+                ? 'This part isn’t counted as a credit; it’s taken off these expenses.'
+                : 'Taken off this expense, so only the rest counts as spending.'}
+            </Text>
+            {links.map((l) => (
+              <View key={l.key} style={[styles.row, { justifyContent: 'space-between' }]}>
+                <Text style={[styles.rowText, { flex: 1 }]}>{l.label}</Text>
+                <Button
+                  title="Unlink"
+                  variant="secondary"
+                  onPress={async () => {
+                    await l.unlink();
+                    changed();
+                  }}
+                />
+              </View>
+            ))}
+          </Card>
+        ) : null}
 
         {isTransfer ? null : (
           <Card>

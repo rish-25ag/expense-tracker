@@ -36,6 +36,12 @@ export interface Expense {
   shares: Share[];
   /** Shared with friends who have an account: it also appears (and can be edited) in their app. */
   shared?: boolean;
+  /** Credits only: the parts of this credit that are money coming back for expenses (refunds). */
+  refundFor?: { id: string; amount: number }[];
+  /** Expenses only (computed): how much of it came back. */
+  refunded?: number;
+  /** Credits only (computed): how much of it is linked to existing expenses. */
+  refundAllocated?: number;
 }
 
 export interface Person {

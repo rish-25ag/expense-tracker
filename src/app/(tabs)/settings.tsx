@@ -161,6 +161,7 @@ export default function SettingsScreen() {
       <Card>
         <Button title="Manage categories" variant="secondary" onPress={() => router.push('/categories')} />
         <Button title="Find transfers" variant="secondary" onPress={() => router.push('/transfers')} />
+        <Button title="Find refunds & money back" variant="secondary" onPress={() => router.push('/refunds')} />
         <Button title="Organise categories" variant="secondary" onPress={() => router.push('/organise')} />
         <Text style={styles.muted}>
           Moves entries left in “Other” into the right category, after showing you what changes.
