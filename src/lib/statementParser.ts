@@ -98,7 +98,8 @@ export function statementEndDate(text: string, fallback = new Date()): { year: n
 
 // ---------- amounts ----------
 
-const AMOUNT = /(?<![\w.])(?:₹|Rs\.?|INR)?\s?(\d{1,3}(?:,\d{2,3})*|\d+)\.(\d{2})(?:\s{0,3}(CR|Cr|cr|DR|Dr|dr|C|D))?(?![\w.])/g;
+const AMOUNT =
+  /(?<![\w.])(?:₹|Rs\.?|INR)?\s?(\d{1,3}(?:,\d{2,3})*|\d+)\.(\d{2})(?:\s{0,3}(CR|Cr|cr|DR|Dr|dr|C|D))?(?![\w.])/g;
 
 interface AmountHit {
   value: number;
@@ -182,18 +183,39 @@ const MERCHANTS: MerchantRule[] = [
   { match: /apple\.com|itunes|apple media|apple services/i, name: 'Apple', category: 'cat_subscriptions' },
   { match: /anthropic|claude/i, name: 'Claude (Anthropic)', category: 'cat_subscriptions' },
   { match: /openai|chatgpt/i, name: 'OpenAI', category: 'cat_subscriptions' },
-  { match: /amazon ?prime|prime video|sony ?liv|zee5|linkedin|microsoft|adobe|icloud|dropbox|notion|canva|github/i, name: '', category: 'cat_subscriptions' },
+  {
+    match: /amazon ?prime|prime video|sony ?liv|zee5|linkedin|microsoft|adobe|icloud|dropbox|notion|canva|github/i,
+    name: '',
+    category: 'cat_subscriptions',
+  },
   { match: /myjio|reliance jio|\bjio\b/i, name: 'Jio', category: 'cat_rent' },
   { match: /airtel/i, name: 'Airtel', category: 'cat_rent' },
   { match: /vodafone|\bvi\b/i, name: 'Vi', category: 'cat_rent' },
-  { match: /bescom|tata power|adani electricity|bses|msedcl|electricity/i, name: 'Electricity bill', category: 'cat_rent' },
-  { match: /pharma|pharmacy|medplus|apollo|1mg|netmeds|pharmeasy|\bhospital\b|\bclinic\b|diagnostic/i, name: '', category: 'cat_health' },
+  {
+    match: /bescom|tata power|adani electricity|bses|msedcl|electricity/i,
+    name: 'Electricity bill',
+    category: 'cat_rent',
+  },
+  {
+    match: /pharma|pharmacy|medplus|apollo|1mg|netmeds|pharmeasy|\bhospital\b|\bclinic\b|diagnostic/i,
+    name: '',
+    category: 'cat_health',
+  },
   { match: /one97|paytm/i, name: 'Paytm', category: 'cat_other', processor: true },
-  { match: /restaurant|cafe|caf[eé]|dhaba|bakery|kitchen|hospitality|food|biryani|pizza|domino|mcdonald|kfc|starbucks|chaayos/i, name: '', category: 'cat_food' },
+  {
+    match:
+      /restaurant|cafe|caf[eé]|dhaba|bakery|kitchen|hospitality|food|biryani|pizza|domino|mcdonald|kfc|starbucks|chaayos/i,
+    name: '',
+    category: 'cat_food',
+  },
   { match: /fuel|petrol|hpcl|bpcl|indian oil|iocl|shell/i, name: '', category: 'cat_transport' },
   { match: /alcobev|liquor|wines|beer/i, name: '', category: 'cat_fun' },
   // Merchant-category column printed by some card statements (Axis, IndusInd).
-  { match: /\b(?:cloth|apparel|garment|footwear|department) stores?\b|misc store/i, name: '', category: 'cat_shopping' },
+  {
+    match: /\b(?:cloth|apparel|garment|footwear|department) stores?\b|misc store/i,
+    name: '',
+    category: 'cat_shopping',
+  },
   { match: /\bgrocery|supermarket/i, name: '', category: 'cat_groceries' },
   { match: /\bairlines?\b|\bhotels?\b|travel agenc/i, name: '', category: 'cat_travel' },
   { match: /\bdrug stores?\b|\bmedical\b/i, name: '', category: 'cat_health' },
@@ -201,11 +223,33 @@ const MERCHANTS: MerchantRule[] = [
   { match: /dmrc|delhi metro|\bmetro\b/i, name: 'Metro', category: 'cat_transport' },
   // Not spending: money moving between your own accounts, cards and investments.
   { match: /zerodha/i, name: 'Zerodha', category: 'cat_investments', transfer: true },
-  { match: /indian clearing|\biccl|nse ?cl|nsccl|clearing corp/i, name: 'Investments (clearing corp.)', category: 'cat_investments', transfer: true },
-  { match: /insurance|assurance|\blic\b|life insurance|hdfc life|icici pru|max life|tata aia|star health|niva bupa|care health|policybazaar|acko|digit insurance/i, name: '', category: 'cat_investments' },
-  { match: /credit card|card payment|cc payment|cc bill|billdesk.*card|autopay.*card/i, name: 'Card bill payment', category: 'cat_other', transfer: true },
-  { match: /\bsip\b|mutual fund|groww|upstox|\bfd\b|fixed deposit|\brd\b|ppf|\bnps\b/i, name: '', category: 'cat_investments', transfer: true },
-  { match: /\bnach\b|\bemi\b|loan|self transfer|own account/i, name: '', category: 'cat_other', transfer: true },
+  {
+    match: /indian clearing|\biccl|nse ?cl|nsccl|clearing corp/i,
+    name: 'Investments (clearing corp.)',
+    category: 'cat_investments',
+    transfer: true,
+  },
+  {
+    match:
+      /insurance|assurance|\blic\b|life insurance|hdfc life|icici pru|max life|tata aia|star health|niva bupa|care health|policybazaar|acko|digit insurance/i,
+    name: '',
+    category: 'cat_investments',
+  },
+  {
+    match: /credit card|card (?:bill )?payment|cc payment|cc bill|billdesk.*card|autopay.*card/i,
+    name: 'Card bill payment',
+    category: 'cat_other',
+    transfer: true,
+  },
+  {
+    match: /\bsip\b|mutual fund|groww|upstox|\bfd\b|fixed deposit|\brd\b|ppf|\bnps\b/i,
+    name: '',
+    category: 'cat_investments',
+    transfer: true,
+  },
+  { match: /self transfer|own account/i, name: '', category: 'cat_other', transfer: true },
+  // Loan EMIs are real outgoings: expenses, not transfers.
+  { match: /\bnach\b|\bemi\b|loan/i, name: '', category: 'cat_other' },
 ];
 
 /** Payment-processor prefixes and UPI wrappers around the real merchant name. */
@@ -267,7 +311,9 @@ export function holderVariants(holder: string | null): string[] {
   if (w.length < 2) return [];
   const first = w[0];
   const last = w[w.length - 1];
-  return [...new Set([w.join(' '), `${first} ${last}`, `${last} ${first}`, `${last} ${first[0]}`, `${first[0]} ${last}`])];
+  return [
+    ...new Set([w.join(' '), `${first} ${last}`, `${last} ${first}`, `${last} ${first[0]}`, `${first[0]} ${last}`]),
+  ];
 }
 
 /** The account holder's name from the statement header ("MR TEST KUMAR"). */
@@ -288,16 +334,21 @@ function readBankNarration(raw: string): { special?: Classified; name?: string }
     const which = toCard ? ` (card ••${toCard[2]})` : bank ? ` (${bank})` : '';
     return { special: { description: `Card bill payment${which}`, category: 'cat_other', transfer: true } };
   }
-  if (/^ATM\b/i.test(s)) return { special: { description: 'ATM cash withdrawal', category: 'cat_other', transfer: false } };
+  if (/^ATM\b/i.test(s))
+    return { special: { description: 'ATM cash withdrawal', category: 'cat_other', transfer: false } };
   // Card bill paid from the bank: "SI HGALP0284E0180378007 HSBC CR-08/05/26", "HGALP…-ICICICREDIT-BILLPAY"
   if (/^SI\s+HG[A-Z0-9]+\s/i.test(s) || (/BILLPAY/i.test(s) && /CRE|CARD/i.test(s))) {
     const bank = CARD_HINTS.find(([re]) => re.test(s))?.[1];
-    return { special: { description: `Card bill payment${bank ? ` (${bank})` : ''}`, category: 'cat_other', transfer: true } };
+    return {
+      special: { description: `Card bill payment${bank ? ` (${bank})` : ''}`, category: 'cat_other', transfer: true },
+    };
   }
   if (/^INTEREST\b/i.test(s)) return { special: { description: 'Interest', category: 'cat_other', transfer: false } };
-  if (/^CBDT\b/i.test(s)) return { special: { description: 'Income tax (CBDT)', category: 'cat_other', transfer: false } };
+  if (/^CBDT\b/i.test(s))
+    return { special: { description: 'Income tax (CBDT)', category: 'cat_other', transfer: false } };
   if (/^UPIRET/i.test(s)) return { special: { description: 'UPI refund', category: 'cat_other', transfer: false } };
-  if (/^CHQ DEP/i.test(s)) return { special: { description: 'Cheque deposit', category: 'cat_other', transfer: false } };
+  if (/^CHQ DEP/i.test(s))
+    return { special: { description: 'Cheque deposit', category: 'cat_other', transfer: false } };
   const ach = s.match(/^ACH C-\s*(.+?)(?:-[A-Z0-9]*\d[A-Z0-9]*)?$/i);
   if (ach || /\bEQ DIV|\bDIV ?\d{2,4}\b|\bDIVIDEND\b|\bIDV\d/i.test(s)) {
     const company = (ach ? ach[1] : s)
@@ -306,7 +357,13 @@ function readBankNarration(raw: string): { special?: Classified; name?: string }
       .replace(/\bIDV\d.*$/i, '')
       .replace(/\b(?:LTD|LIMITED|LIMI\w*)\b.*$/i, '')
       .trim();
-    return { special: { description: company ? `Dividend: ${titleCase(company)}` : 'Dividend', category: 'cat_other', transfer: false } };
+    return {
+      special: {
+        description: company ? `Dividend: ${titleCase(company)}` : 'Dividend',
+        category: 'cat_other',
+        transfer: false,
+      },
+    };
   }
   const name =
     // UPI-<payee name>-<upi id>@<bank>-<ifsc>-<ref>-<note>: the payee is the first segment.
@@ -323,7 +380,9 @@ function readBankNarration(raw: string): { special?: Classified; name?: string }
     s.match(/NEFT FROM\s+(.+?)\s+[A-Z]{4}\s+\d{4}\/\d{2}\/\d{2}/i)?.[1] ??
     s.match(/HIB-\s*\S+\s+(.+?)\s+HSBCN\d+/i)?.[1];
   if (reversal) {
-    return { special: { description: `Reversal${name ? `: ${titleCase(name)}` : ''}`, category: 'cat_other', transfer: false } };
+    return {
+      special: { description: `Reversal${name ? `: ${titleCase(name)}` : ''}`, category: 'cat_other', transfer: false },
+    };
   }
   // Drop reference digits left on the name ("ASHA 0123456"); a bare UPI id becomes its readable part.
   const clean = name
@@ -343,7 +402,10 @@ export function classify(narration: string, holder: string | null = null): Class
   const bankFirst = readBankNarration(narration);
   if (bankFirst.special) return bankFirst.special;
   // Never show card or account numbers in descriptions.
-  narration = narration.replace(MASKED_NUMBER, '').replace(/\b\d{4}[ -]?[\dXx*]{4}[ -]?[\dXx*]{4}[ -]?\d{4}\b/g, '').trim();
+  narration = narration
+    .replace(MASKED_NUMBER, '')
+    .replace(/\b\d{4}[ -]?[\dXx*]{4}[ -]?[\dXx*]{4}[ -]?\d{4}\b/g, '')
+    .trim();
   if (/^to\s*$/i.test(narration)) return { description: 'Card bill payment', category: 'cat_other', transfer: true };
   const bank = readBankNarration(narration);
   const found = MERCHANTS.find((r) => r.match.test(narration));
@@ -523,8 +585,12 @@ export function parseStatementText(pages: string[], today = new Date()): RulePar
   // numbers); a wrapped narration can continue after them on the next page.
   const edgeCounts = new Map<string, number>();
   for (const page of pages) {
-    const nonEmpty = page.split('\n').map((l) => l.trim()).filter(Boolean);
-    for (const t of new Set([...nonEmpty.slice(0, 3), ...nonEmpty.slice(-3)])) edgeCounts.set(t, (edgeCounts.get(t) ?? 0) + 1);
+    const nonEmpty = page
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const t of new Set([...nonEmpty.slice(0, 3), ...nonEmpty.slice(-3)]))
+      edgeCounts.set(t, (edgeCounts.get(t) ?? 0) + 1);
   }
   const isPageFurniture = (t: string) =>
     (edgeCounts.get(t) ?? 0) >= 3 || /about:blank|page\s*(?:no\.?)?\s*:?\s*\d+\b|\b\d+\s*\/\s*\d+\s*$/i.test(t);
@@ -578,14 +644,19 @@ export function parseStatementText(pages: string[], today = new Date()): RulePar
       const pick = amounts
         .map((a) => {
           const centre = (a.start + a.end) / 2;
-          const dist = { debit: Math.abs(centre - cols.debit), credit: Math.abs(centre - cols.credit), balance: cols.balance === undefined ? Infinity : Math.abs(centre - cols.balance) };
+          const dist = {
+            debit: Math.abs(centre - cols.debit),
+            credit: Math.abs(centre - cols.credit),
+            balance: cols.balance === undefined ? Infinity : Math.abs(centre - cols.balance),
+          };
           const col = (Object.keys(dist) as (keyof typeof dist)[]).reduce((a2, b2) => (dist[a2] <= dist[b2] ? a2 : b2));
           return { a, col };
         })
         .find((x) => x.col !== 'balance' && x.a.value > 0);
       if (!pick) continue;
       amount = pick.a.value;
-      direction = pick.a.mark === 'CR' ? 'credit' : pick.a.mark === 'DR' ? 'debit' : pick.col === 'credit' ? 'credit' : 'debit';
+      direction =
+        pick.a.mark === 'CR' ? 'credit' : pick.a.mark === 'DR' ? 'debit' : pick.col === 'credit' ? 'credit' : 'debit';
       narrationEnd = amounts[0].start;
     } else {
       // Credit cards: the amount under the "Amount" heading if there is one (Axis also
@@ -594,7 +665,9 @@ export function parseStatementText(pages: string[], today = new Date()): RulePar
       const a =
         col === null
           ? amounts[amounts.length - 1]
-          : amounts.reduce((x, y) => (Math.abs((x.start + x.end) / 2 - col) <= Math.abs((y.start + y.end) / 2 - col) ? x : y));
+          : amounts.reduce((x, y) =>
+              Math.abs((x.start + x.end) / 2 - col) <= Math.abs((y.start + y.end) / 2 - col) ? x : y,
+            );
       if (!(a.value > 0)) continue;
       amount = a.value;
       direction = a.mark === 'CR' ? 'credit' : 'debit';
@@ -604,7 +677,10 @@ export function parseStatementText(pages: string[], today = new Date()): RulePar
     // Narration: text between the date and the first amount, minus reference /
     // serial numbers and value dates around it (ICICI prints a serial number first,
     // HDFC a reference number and value date after).
-    let narration = line.slice(d.length, narrationEnd).trim().replace(/^\d{6,}\s+/, '');
+    let narration = line
+      .slice(d.length, narrationEnd)
+      .trim()
+      .replace(/^\d{6,}\s+/, '');
     let prev;
     do {
       prev = narration;

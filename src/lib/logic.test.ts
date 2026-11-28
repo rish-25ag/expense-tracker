@@ -7,11 +7,34 @@ import { parseCSV, toCSV, parseExpenseCSV } from './csv.ts';
 import { balances, myShare, validateShares } from './split.ts';
 import { buildReview, type StatementTxn } from './statementReview.ts';
 import { supabaseHost, supabaseUrlProblem } from './supabaseUrl.ts';
-import { classify, detectAccount, detectHolder, holderVariants, parseStatementText, statementEndDate } from './statementParser.ts';
-import { daysElapsed, isLatest, periodContaining, periodLabel, selectedBucketIndex, shiftPeriod, trendBuckets } from './period.ts';
-import { fromSharedExpense, fromSharedSettlement, involvesAccounts, missingFriends, toSharedExpense, toSharedSettlement } from './sharing.ts';
+import {
+  classify,
+  detectAccount,
+  detectHolder,
+  holderVariants,
+  parseStatementText,
+  statementEndDate,
+} from './statementParser.ts';
+import {
+  daysElapsed,
+  isLatest,
+  periodContaining,
+  periodLabel,
+  selectedBucketIndex,
+  shiftPeriod,
+  trendBuckets,
+} from './period.ts';
+import {
+  fromSharedExpense,
+  fromSharedSettlement,
+  involvesAccounts,
+  missingFriends,
+  toSharedExpense,
+  toSharedSettlement,
+} from './sharing.ts';
 import { proposeCategories } from './organise.ts';
 import { filterEntries } from './filters.ts';
+import { findTransfers, isTransferNote } from './transfers.ts';
 
 test('formatINR uses Indian digit grouping', () => {
   assert.equal(formatINR(1234567), '₹12,34,567');
@@ -30,7 +53,12 @@ test('parseAmount', () => {
 
 test('splitEqually keeps every paisa', () => {
   assert.deepEqual(splitEqually(100, 3), [33.34, 33.33, 33.33]);
-  assert.equal(splitEqually(1000, 7).reduce((a, b) => a + b, 0).toFixed(2), '1000.00');
+  assert.equal(
+    splitEqually(1000, 7)
+      .reduce((a, b) => a + b, 0)
+      .toFixed(2),
+    '1000.00',
+  );
 });
 
 test('parseDate handles bank formats, day-first', () => {
@@ -49,8 +77,18 @@ test('addMonths crosses years', () => {
 });
 
 test('CSV round trip with quotes, commas and newlines', () => {
-  const csv = toCSV(['a', 'b'], [['x, y', 'say "hi"'], ['line\nbreak', 5]]);
-  assert.deepEqual(parseCSV(csv), [['a', 'b'], ['x, y', 'say "hi"'], ['line\nbreak', '5']]);
+  const csv = toCSV(
+    ['a', 'b'],
+    [
+      ['x, y', 'say "hi"'],
+      ['line\nbreak', 5],
+    ],
+  );
+  assert.deepEqual(parseCSV(csv), [
+    ['a', 'b'],
+    ['x, y', 'say "hi"'],
+    ['line\nbreak', '5'],
+  ]);
 });
 
 test('import app export format', () => {
@@ -73,16 +111,38 @@ test('import bank statement: preamble, debit column, credits skipped', () => {
 
 test('myShare', () => {
   assert.equal(myShare({ amount: 500, shares: [] }), 500);
-  assert.equal(myShare({ amount: 900, shares: [{ personId: 'me', amount: 300 }, { personId: 'a', amount: 600 }] }), 300);
+  assert.equal(
+    myShare({
+      amount: 900,
+      shares: [
+        { personId: 'me', amount: 300 },
+        { personId: 'a', amount: 600 },
+      ],
+    }),
+    300,
+  );
 });
 
 test('balances: I paid, they paid, settlements', () => {
   const b = balances(
     [
       // I paid 900 for me, A, B equally -> A owes 300, B owes 300
-      { paidBy: 'me', shares: [{ personId: 'me', amount: 300 }, { personId: 'A', amount: 300 }, { personId: 'B', amount: 300 }] },
+      {
+        paidBy: 'me',
+        shares: [
+          { personId: 'me', amount: 300 },
+          { personId: 'A', amount: 300 },
+          { personId: 'B', amount: 300 },
+        ],
+      },
       // A paid 400 split with me -> I owe A 200
-      { paidBy: 'A', shares: [{ personId: 'me', amount: 200 }, { personId: 'A', amount: 200 }] },
+      {
+        paidBy: 'A',
+        shares: [
+          { personId: 'me', amount: 200 },
+          { personId: 'A', amount: 200 },
+        ],
+      },
       { paidBy: 'me', shares: [] }, // not split, ignored
     ],
     [{ personId: 'B', amount: 300, direction: 'received' }],
@@ -95,10 +155,15 @@ test('validateShares', () => {
   assert.match(validateShares(100, [{ amount: 50 }])!, /add up/);
 });
 
-
-test('statement review: debits -> expenses, credits -> credits; transfers and duplicates unselected', () => {
+test('statement review: debits -> expenses, credits -> credits, transfers -> transfers; duplicates unselected', () => {
   const t = (date: string, amount: number, extra: Partial<StatementTxn> = {}): StatementTxn => ({
-    date, amount, description: 'x', direction: 'debit', kind: 'spend', category: 'cat_other', ...extra,
+    date,
+    amount,
+    description: 'x',
+    direction: 'debit',
+    kind: 'spend',
+    category: 'cat_other',
+    ...extra,
   });
   const r = buildReview(
     [
@@ -121,7 +186,7 @@ test('statement review: debits -> expenses, credits -> credits; transfers and du
     [
       ['2026-11-05', 50, 'expense', false, true],
       ['2026-11-05', 50, 'expense', true, false],
-      ['2026-11-04', 18200, 'expense', false, false],
+      ['2026-11-04', 18200, 'transfer', true, false],
       ['2026-11-03', 299, 'credit', true, false],
       ['2026-11-02', 85000, 'credit', true, false],
       ['2026-11-01', 485, 'expense', true, false],
@@ -208,8 +273,16 @@ test('statement parser: statement end date', () => {
 });
 
 test('statement parser: merchant names and categories', () => {
-  assert.deepEqual(classify('RSP*BLINK COMMERCE PV BANGALORE   KAR'), { description: 'Blinkit', category: 'cat_groceries', transfer: false });
-  assert.deepEqual(classify('FSN ECOMMERCE VENTURES Mumbai   IND'), { description: 'Nykaa', category: 'cat_shopping', transfer: false });
+  assert.deepEqual(classify('RSP*BLINK COMMERCE PV BANGALORE   KAR'), {
+    description: 'Blinkit',
+    category: 'cat_groceries',
+    transfer: false,
+  });
+  assert.deepEqual(classify('FSN ECOMMERCE VENTURES Mumbai   IND'), {
+    description: 'Nykaa',
+    category: 'cat_shopping',
+    transfer: false,
+  });
   assert.equal(classify('SHARMA RESTAURANT  GURGAON    HAR').category, 'cat_food');
   assert.equal(classify('CAS*CITY PHARMA RETAIL MUMBAI   IND').category, 'cat_health');
   assert.equal(classify('ZERODHA BROKING SIP').transfer, true);
@@ -218,7 +291,10 @@ test('statement parser: merchant names and categories', () => {
 
 // Synthetic layouts modelled on other banks' card statements (invented data).
 const sumOf = (r: ReturnType<typeof parseStatementText>, dir: 'debit' | 'credit') =>
-  r.transactions.filter((t) => t.direction === dir).reduce((a, t) => a + t.amount, 0).toFixed(2);
+  r.transactions
+    .filter((t) => t.direction === dir)
+    .reduce((a, t) => a + t.amount, 0)
+    .toFixed(2);
 
 test('statement parser: Axis style — amount column chosen over the cashback column, Dr/Cr marks', () => {
   const page = [
@@ -294,7 +370,8 @@ test('statement parser: SBI Card style — bare C / D marks, only 2 card digits 
 });
 
 test('detectAccount: bank and number that appear most often win', () => {
-  const text = 'IndusInd Bank Credit Card No. 4111XXXXXXXX3333\nCredit Limit\nIndusInd Bank\nPay via ICICI Bank\nCard 4111XXXXXXXX3333';
+  const text =
+    'IndusInd Bank Credit Card No. 4111XXXXXXXX3333\nCredit Limit\nIndusInd Bank\nPay via ICICI Bank\nCard 4111XXXXXXXX3333';
   assert.deepEqual(detectAccount(text), {
     id: 'acct_indusind_card_3333',
     name: 'IndusInd Card ••3333',
@@ -302,7 +379,10 @@ test('detectAccount: bank and number that appear most often win', () => {
     kind: 'card',
     last4: '3333',
   });
-  assert.equal(detectAccount('HDFC BANK Statement of Account\nAccount No : XXXXXXXX5678\nHDFC Bank')?.name, 'HDFC A/c ••5678');
+  assert.equal(
+    detectAccount('HDFC BANK Statement of Account\nAccount No : XXXXXXXX5678\nHDFC Bank')?.name,
+    'HDFC A/c ••5678',
+  );
   assert.equal(detectAccount('no bank here'), null);
 });
 
@@ -354,7 +434,10 @@ test('statement parser: HDFC savings account layout', () => {
 test('account holder detection and name variants', () => {
   assert.equal(detectHolder('        MR   TEST KUMAR\n  address'), 'TEST KUMAR');
   assert.deepEqual(holderVariants('TEST KUMAR'), ['TEST KUMAR', 'KUMAR TEST', 'KUMAR T', 'T KUMAR']);
-  assert.equal(classify('UPI-KUMAR T-TK@OKAXIS-UTIB0000001-123456789012-UPI', 'TEST KUMAR').description, 'Own account transfer');
+  assert.equal(
+    classify('UPI-KUMAR T-TK@OKAXIS-UTIB0000001-123456789012-UPI', 'TEST KUMAR').description,
+    'Own account transfer',
+  );
   assert.equal(classify('UPI-KUMAR TRADERS-KT@OKAXIS-UTIB0000001-123456789012-UPI', 'TEST KUMAR').transfer, false);
 });
 
@@ -440,7 +523,9 @@ test('periods: week (Mon–Sun), month, year, custom', () => {
   assert.equal(shiftPeriod(periodContaining('week', '2026-01-01'), -1).start, '2025-12-22');
   assert.equal(shiftPeriod(periodContaining('month', '2026-01-15'), -1).start, '2025-12-01');
   assert.deepEqual(shiftPeriod({ kind: 'custom', start: '2026-11-01', end: '2026-11-10' }, -1), {
-    kind: 'custom', start: '2026-10-22', end: '2026-10-31',
+    kind: 'custom',
+    start: '2026-10-22',
+    end: '2026-10-31',
   });
   assert.equal(periodLabel(periodContaining('week', '2026-11-18')), '16–22 Nov 2026');
   assert.equal(periodLabel(periodContaining('week', '2026-12-30')), '28 Dec 2026 – 3 Jan 2027');
@@ -455,9 +540,15 @@ test('periods: week (Mon–Sun), month, year, custom', () => {
 
 test('periods: trend chart buckets', () => {
   const week = trendBuckets(periodContaining('week', '2026-11-18'));
-  assert.deepEqual(week.map((b) => b.label), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+  assert.deepEqual(
+    week.map((b) => b.label),
+    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  );
   const month = trendBuckets(periodContaining('month', '2026-02-10'));
-  assert.deepEqual(month.map((b) => b.title), ['Sep 2025', 'Oct 2025', 'Nov 2025', 'Dec 2025', 'Jan 2026', 'Feb 2026']);
+  assert.deepEqual(
+    month.map((b) => b.title),
+    ['Sep 2025', 'Oct 2025', 'Nov 2025', 'Dec 2025', 'Jan 2026', 'Feb 2026'],
+  );
   assert.equal(month[3].end, '2025-12-31');
   assert.equal(trendBuckets(periodContaining('year', '2026-05-05')).length, 12);
   assert.equal(trendBuckets({ kind: 'custom', start: '2026-11-01', end: '2026-11-10' }).length, 10);
@@ -482,11 +573,24 @@ test('sharing: an expense round-trips between two accounts and balances agree', 
     { personId: 'pc', amount: 300 },
   ];
   assert.equal(involvesAccounts(shares, 'me', aPeople), true);
-  assert.equal(involvesAccounts([{ personId: 'me', amount: 1 }, { personId: 'pc', amount: 1 }], 'me', aPeople), false);
+  assert.equal(
+    involvesAccounts(
+      [
+        { personId: 'me', amount: 1 },
+        { personId: 'pc', amount: 1 },
+      ],
+      'me',
+      aPeople,
+    ),
+    false,
+  );
 
   const row = toSharedExpense(
     { id: 'e1', amount: 900, date: '2026-11-10', note: 'Dinner', paidBy: 'me', shares, updatedAt: 5, deleted: false },
-    'Food & Dining', A.uid, A, aPeople,
+    'Food & Dining',
+    A.uid,
+    A,
+    aPeople,
   );
   assert.deepEqual(row.member_ids, ['uid-a', 'uid-b']);
   assert.deepEqual(row.paid_by, { uid: 'uid-a', name: 'Asha' });
@@ -510,27 +614,47 @@ test('sharing: an expense round-trips between two accounts and balances agree', 
 
   // Bala edits it on his phone (amount 1200); Asha's phone reads it back in her terms.
   const edited = toSharedExpense(
-    { id: 'e1', amount: 1200, date: '2026-11-10', note: 'Dinner + dessert', paidBy: bView.paidBy, updatedAt: 9, deleted: false,
-      shares: bView.shares.map((s) => ({ ...s, amount: 400 })) },
-    null, row.created_by, B, Object.fromEntries(bPeople.map((p) => [p.id, p])),
+    {
+      id: 'e1',
+      amount: 1200,
+      date: '2026-11-10',
+      note: 'Dinner + dessert',
+      paidBy: bView.paidBy,
+      updatedAt: 9,
+      deleted: false,
+      shares: bView.shares.map((s) => ({ ...s, amount: 400 })),
+    },
+    null,
+    row.created_by,
+    B,
+    Object.fromEntries(bPeople.map((p) => [p.id, p])),
   );
   assert.deepEqual(edited.member_ids, ['uid-a', 'uid-b']);
   assert.equal(edited.created_by, 'uid-a');
   const aView = fromSharedExpense(edited, A.uid, Object.values(aPeople));
   assert.equal(aView.paidBy, 'me');
   // Original order kept, and name-only Chitra maps back to Asha's own friend Chitra.
-  assert.deepEqual(aView.shares.map((s) => s.personId), ['me', 'pb', 'pc']);
+  assert.deepEqual(
+    aView.shares.map((s) => s.personId),
+    ['me', 'pb', 'pc'],
+  );
   assert.deepEqual(balances([aView], [])['pb'], 400);
 });
 
 test('sharing: settle-ups flip direction for the other person', () => {
   const row = toSharedSettlement(
     { id: 's1', amount: 300, date: '2026-11-11', note: '', direction: 'received', updatedAt: 1, deleted: false },
-    { uid: 'uid-b', name: 'Bala' }, 'uid-a', { uid: 'uid-a', name: 'Asha' },
+    { uid: 'uid-b', name: 'Bala' },
+    'uid-a',
+    { uid: 'uid-a', name: 'Asha' },
   );
   assert.equal(row.from_uid, 'uid-b'); // Bala paid
   assert.equal(row.to_uid, 'uid-a');
-  assert.deepEqual(fromSharedSettlement(row, 'uid-a'), { friendUid: 'uid-b', friendName: 'Bala', direction: 'received' });
+  assert.deepEqual(fromSharedSettlement(row, 'uid-a'), {
+    friendUid: 'uid-b',
+    friendName: 'Bala',
+    direction: 'received',
+  });
   assert.deepEqual(fromSharedSettlement(row, 'uid-b'), { friendUid: 'uid-a', friendName: 'Asha', direction: 'paid' });
   assert.equal(fromSharedSettlement(row, 'uid-x'), null);
 });
@@ -540,7 +664,11 @@ test('categories: subscriptions and investments & insurance', () => {
   assert.equal(classify('Apple Media Services').category, 'cat_subscriptions');
   assert.equal(classify('ANTHROPIC* CLAUDE SUB SAN FRANCISCO CA').category, 'cat_subscriptions');
   assert.equal(classify('The New India Assurance C').category, 'cat_investments');
-  assert.deepEqual(classify('ZERODHA BROKING'), { description: 'Zerodha', category: 'cat_investments', transfer: true });
+  assert.deepEqual(classify('ZERODHA BROKING'), {
+    description: 'Zerodha',
+    category: 'cat_investments',
+    transfer: true,
+  });
   assert.equal(classify('AXIS MUTUAL FUND REDEMPTI').category, 'cat_investments');
   assert.equal(classify('HOME LOAN EMI').category, 'cat_other'); // loans stay transfers, not investments
 });
@@ -558,10 +686,13 @@ test('organise: only entries in Other / uncategorised are moved, and only to exi
     ],
     cats,
   );
-  assert.deepEqual(changes.map((c) => [c.id, c.from, c.to]), [
-    ['1', 'cat_other', 'cat_subscriptions'],
-    ['2', null, 'cat_transport'],
-  ]);
+  assert.deepEqual(
+    changes.map((c) => [c.id, c.from, c.to]),
+    [
+      ['1', 'cat_other', 'cat_subscriptions'],
+      ['2', null, 'cat_transport'],
+    ],
+  );
 });
 
 test('filters: several accounts at once, one category', () => {
@@ -576,4 +707,108 @@ test('filters: several accounts at once, one category', () => {
   assert.deepEqual(ids({ accountIds: ['hsbc', 'icici'], categoryId: null }), ['a', 'c']);
   assert.deepEqual(ids({ accountIds: ['hsbc', 'axis'], categoryId: 'cat_food' }), ['a', 'b']);
   assert.deepEqual(ids({ accountIds: [], categoryId: '' }), ['d']);
+});
+
+test('transfers: which notes are transfers (own accounts + investments, not EMIs or insurance)', () => {
+  for (const n of [
+    'Card bill payment',
+    'Card bill payment (HDFC)',
+    'Own account transfer',
+    'Zerodha',
+    'Investments (clearing corp.)',
+    'SIP Groww',
+  ])
+    assert.equal(isTransferNote(n), true, n);
+  for (const n of ['Swiggy', 'Home loan EMI', 'NACH debit', '', 'Netflix']) assert.equal(isTransferNote(n), false, n);
+  assert.equal(classify('NACH DR BAJAJ FINANCE EMI').transfer, false);
+});
+
+test('transfers: pairs across accounts merge, singles convert, splits untouched', () => {
+  const e = (
+    id: string,
+    type: 'expense' | 'credit' | 'transfer',
+    amount: number,
+    date: string,
+    note: string,
+    accountId: string | null,
+    extra = {},
+  ) => ({
+    id,
+    type,
+    amount,
+    date,
+    note,
+    accountId,
+    toAccountId: null as string | null,
+    shares: [] as { personId: string; amount: number }[],
+    ...extra,
+  });
+  const out = findTransfers([
+    e('bank1', 'expense', 20000, '2026-11-03', 'Card bill payment (Axis)', 'hdfc'),
+    e('card1', 'credit', 20000, '2026-11-05', 'Card bill payment', 'axis'), // 2 days later on the card
+    e('zer', 'expense', 5000, '2026-11-10', 'Zerodha', 'hdfc'), // no other side: single
+    e('refund', 'credit', 999, '2026-11-11', 'Amazon refund', 'axis'),
+    e('buy', 'expense', 999, '2026-11-10', 'Amazon', 'hdfc'), // same amount, neither looks like a transfer
+    e('far', 'credit', 7000, '2026-11-20', 'Card bill payment', 'icici'),
+    e('farbank', 'expense', 7000, '2026-11-01', 'Card bill payment (ICICI)', 'hdfc'), // 19 days apart: not a pair
+    e('split', 'expense', 3000, '2026-11-12', 'Own account transfer', 'hdfc', {
+      shares: [
+        { personId: 'me', amount: 1500 },
+        { personId: 'p', amount: 1500 },
+      ],
+    }),
+    e('t1', 'transfer', 1500, '2026-11-15', 'Own account transfer', 'hsbc'), // one-sided halves already imported
+    e('t2', 'transfer', 1500, '2026-11-15', 'Own account transfer', null, { toAccountId: 'hdfc' }),
+    e('same', 'credit', 5000, '2026-11-10', 'Own account transfer', 'hdfc'), // same account as Zerodha debit: not its pair
+  ]);
+  const byKeep = Object.fromEntries(out.map((p) => [p.keepId, p]));
+  assert.deepEqual(
+    [byKeep.bank1.removeId, byKeep.bank1.fromAccountId, byKeep.bank1.toAccountId, byKeep.bank1.date],
+    ['card1', 'hdfc', 'axis', '2026-11-03'],
+  );
+  assert.deepEqual([byKeep.t1.removeId, byKeep.t1.toAccountId, byKeep.t1.bothTransfers], ['t2', 'hdfc', true]);
+  assert.deepEqual([byKeep.zer.removeId, byKeep.zer.fromAccountId, byKeep.zer.toAccountId], [null, 'hdfc', null]);
+  assert.deepEqual([byKeep.far.removeId, byKeep.far.fromAccountId, byKeep.far.toAccountId], [null, null, 'icici']);
+  assert.equal(byKeep.farbank.removeId, null);
+  assert.equal(byKeep.same.removeId, null);
+  assert.ok(!byKeep.buy && !byKeep.refund && !byKeep.split);
+  assert.equal(out.length, 6);
+});
+
+test('statement review: a transfer already recorded from the other statement is a duplicate', () => {
+  const r = buildReview(
+    [
+      {
+        date: '2026-11-05',
+        amount: 20000,
+        description: 'Card bill payment',
+        direction: 'credit',
+        kind: 'transfer',
+        category: 'cat_other',
+      },
+      {
+        date: '2026-11-06',
+        amount: 3000,
+        description: 'Card bill payment',
+        direction: 'credit',
+        kind: 'transfer',
+        category: 'cat_other',
+      },
+    ],
+    [{ date: '2026-11-03', amount: 20000, type: 'transfer', accountId: 'hdfc', toAccountId: 'axis' }],
+    'axis',
+  );
+  assert.deepEqual(
+    r.rows.map((x) => [x.amount, x.type, x.duplicate, x.selected]),
+    [
+      [3000, 'transfer', false, true],
+      [20000, 'transfer', true, false],
+    ],
+  );
+});
+
+test('filters: a transfer matches either of its accounts', () => {
+  const t = { accountId: 'hdfc', toAccountId: 'axis', categoryId: null };
+  assert.equal(filterEntries([t], { accountIds: ['axis'], categoryId: null }).length, 1);
+  assert.equal(filterEntries([t], { accountIds: ['icici'], categoryId: null }).length, 0);
 });

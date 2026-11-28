@@ -13,14 +13,20 @@ export interface Share {
   amount: number; // in rupees, 2 decimals
 }
 
-/** expense = money spent; credit = money in (refund, cashback, salary...). Credits never count as spending. */
-export type EntryType = 'expense' | 'credit';
+/**
+ * expense = money spent; credit = money in (refund, cashback, salary...); transfer = money moved
+ * between your own accounts or into investments (card bill payment, self transfer, SIP...).
+ * Only expenses count as spending.
+ */
+export type EntryType = 'expense' | 'credit' | 'transfer';
 
 export interface Expense {
   id: string;
   type: EntryType;
   /** Card or bank account it was paid from / credited to, if known. */
   accountId: string | null;
+  /** Transfers only: the account the money went to (null = outside the app, e.g. Zerodha). */
+  toAccountId?: string | null;
   amount: number; // total bill amount
   categoryId: string | null;
   note: string;

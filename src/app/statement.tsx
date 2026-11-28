@@ -3,13 +3,13 @@ import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useApp, useQuery } from '../lib/store';
-import { ensureAccount, listCategories, listExpenses, saveExpense } from '../db/repo';
+import { ensureAccount, listCategories, listExpenses, mergeTransferPairs, saveExpense } from '../db/repo';
 import { ParseError, parseStatementPdf, pickStatementPdf, type PickedPdf } from '../lib/statement';
 import type { StatementAccount } from '../lib/statementParser';
 import { buildReview, type ReviewRow } from '../lib/statementReview';
 import { formatINR, round2 } from '../lib/money';
 import { dayLabel } from '../lib/dates';
-import { ME } from '../lib/types';
+import { ME, type EntryType } from '../lib/types';
 import { Button, Card, Chip, Field, colors, styles } from '../components/ui';
 
 type Step = 'start' | 'password' | 'reading' | 'review';
@@ -30,17 +30,17 @@ export default function StatementImportScreen() {
 
   const catById = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c])), [categories]);
   const selected = rows.filter((r) => r.selected);
-  const total = (type: 'expense' | 'credit') =>
-    round2(selected.filter((r) => r.type === type).reduce((a, r) => a + r.amount, 0));
+  const total = (type: EntryType) => round2(selected.filter((r) => r.type === type).reduce((a, r) => a + r.amount, 0));
   const nExpenses = selected.filter((r) => r.type === 'expense').length;
-  const nCredits = selected.length - nExpenses;
+  const nCredits = selected.filter((r) => r.type === 'credit').length;
+  const nTransfers = selected.filter((r) => r.type === 'transfer').length;
 
   const read = async (file: PickedPdf, pw?: string) => {
     setError(null);
     setStep('reading');
     try {
       const res = await parseStatementPdf(file.base64, pw);
-      const review = buildReview(res.transactions, await listExpenses(db));
+      const review = buildReview(res.transactions, await listExpenses(db), res.account?.id ?? null);
       setRows(review.rows);
       setSummary({
         debits: review.debits,
@@ -72,6 +72,15 @@ export default function StatementImportScreen() {
     }
   };
 
+  // Switch a row between transfer and a normal expense / credit.
+  const toggleTransfer = (key: string) =>
+    setRows((rs) =>
+      rs.map((r) =>
+        r.key !== key
+          ? r
+          : { ...r, type: r.type === 'transfer' ? (r.direction === 'credit' ? 'credit' : 'expense') : 'transfer' },
+      ),
+    );
   const toggle = (key: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, selected: !r.selected } : r)));
   const setAll = (on: boolean) => setRows((rs) => rs.map((r) => ({ ...r, selected: on })));
   const setCategory = (key: string, category: string) => {
@@ -86,9 +95,12 @@ export default function StatementImportScreen() {
       await db.withTransactionAsync(async () => {
         if (account) await ensureAccount(db, account);
         for (const r of selected) {
+          const isTransfer = r.type === 'transfer';
           await saveExpense(db, {
             type: r.type,
-            accountId: account?.id ?? null,
+            // A transfer read from this statement: money left it (debit) or arrived in it (credit).
+            accountId: isTransfer && r.direction === 'credit' ? null : (account?.id ?? null),
+            toAccountId: isTransfer && r.direction === 'credit' ? (account?.id ?? null) : null,
             amount: r.amount,
             categoryId: catById[r.category]?.id ?? other,
             note: r.description,
@@ -98,11 +110,15 @@ export default function StatementImportScreen() {
           });
         }
       });
+      // The other half may already be in from another statement (e.g. the bank side of a card bill).
+      await mergeTransferPairs(db);
       changed();
       const parts = [];
       if (nExpenses) parts.push(`${nExpenses} expense${nExpenses === 1 ? '' : 's'} (${formatINR(total('expense'))})`);
       if (nCredits) parts.push(`${nCredits} credit${nCredits === 1 ? '' : 's'} (${formatINR(total('credit'))})`);
-      Alert.alert('Statement imported', `Added ${parts.join(' and ')}${account ? ` to ${account.name}` : ''}.`);
+      if (nTransfers)
+        parts.push(`${nTransfers} transfer${nTransfers === 1 ? '' : 's'} (${formatINR(total('transfer'))})`);
+      Alert.alert('Statement imported', `Added ${parts.join(', ')}${account ? ` to ${account.name}` : ''}.`);
       router.back();
     } catch (e) {
       Alert.alert('Import failed', String(e));
@@ -160,7 +176,8 @@ export default function StatementImportScreen() {
                   Found {summary.debits} debit{summary.debits === 1 ? '' : 's'} and {summary.credits} credit
                   {summary.credits === 1 ? '' : 's'} in {summary.pages} page
                   {summary.pages === 1 ? '' : 's'}. Debits are added as expenses and credits (refunds, cashback, money
-                  received) as credit entries, which never count as spending. Bill payments, transfers and possible
+                  received) as credit entries. Card bill payments, transfers between your accounts and investments are
+                  added as ⇄ transfers, which count as neither spending nor income; tap ⇄ to change that. Possible
                   duplicates start unticked. Tap a category to change it.
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -208,7 +225,14 @@ export default function StatementImportScreen() {
                     <Text style={{ fontSize: 15 }} numberOfLines={1}>
                       {r.description}
                     </Text>
-                    <Text style={styles.muted}>{dayLabel(r.date)}</Text>
+                    <Text style={styles.muted}>
+                      {dayLabel(r.date)}
+                      {r.type === 'transfer'
+                        ? r.direction === 'credit'
+                          ? ' · into this account'
+                          : ' · out of this account'
+                        : ''}
+                    </Text>
                   </View>
                   <Text
                     style={{
@@ -229,15 +253,19 @@ export default function StatementImportScreen() {
                     alignItems: 'center',
                   }}
                 >
-                  <Chip
-                    label={`${cat?.icon ?? '📦'} ${cat?.name ?? 'Other'}`}
-                    selected={editingKey === r.key}
-                    onPress={() => setEditingKey(editingKey === r.key ? null : r.key)}
-                  />
+                  {r.type === 'transfer' ? null : (
+                    <Chip
+                      label={`${cat?.icon ?? '📦'} ${cat?.name ?? 'Other'}`}
+                      selected={editingKey === r.key}
+                      onPress={() => setEditingKey(editingKey === r.key ? null : r.key)}
+                    />
+                  )}
                   {r.type === 'credit' ? <Badge text="Credit" color={colors.success} bg={colors.successSoft} /> : null}
-                  {r.kind === 'transfer' ? (
-                    <Badge text="Transfer / bill payment" color={colors.warning} bg={colors.warningSoft} />
-                  ) : null}
+                  <Chip
+                    label={r.type === 'transfer' ? '⇄ Transfer' : '⇄ Mark as transfer'}
+                    selected={r.type === 'transfer'}
+                    onPress={() => toggleTransfer(r.key)}
+                  />
                   {r.duplicate ? <Badge text="Already added?" color={colors.danger} bg={colors.dangerSoft} /> : null}
                 </View>
                 {editingKey === r.key ? (
@@ -272,6 +300,7 @@ export default function StatementImportScreen() {
                 ? [
                     nExpenses ? `${nExpenses} expense${nExpenses === 1 ? '' : 's'} ${formatINR(total('expense'))}` : '',
                     nCredits ? `${nCredits} credit${nCredits === 1 ? '' : 's'} +${formatINR(total('credit'))}` : '',
+                    nTransfers ? `${nTransfers} transfer${nTransfers === 1 ? '' : 's'}` : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')

@@ -160,8 +160,11 @@ export default function SettingsScreen() {
       <SectionTitle>Customise</SectionTitle>
       <Card>
         <Button title="Manage categories" variant="secondary" onPress={() => router.push('/categories')} />
+        <Button title="Find transfers" variant="secondary" onPress={() => router.push('/transfers')} />
         <Button title="Organise categories" variant="secondary" onPress={() => router.push('/organise')} />
-        <Text style={styles.muted}>Moves entries left in “Other” into the right category, after showing you what changes.</Text>
+        <Text style={styles.muted}>
+          Moves entries left in “Other” into the right category, after showing you what changes.
+        </Text>
       </Card>
     </ScrollView>
   );

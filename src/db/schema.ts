@@ -88,6 +88,10 @@ const MIGRATIONS: string[] = [
     ('cat_investments', 'Investments & insurance', '📈', '#8a5a2b', 10, 0, 0);
   UPDATE categories SET sort = 11 WHERE id = 'cat_other' AND updated_at = 0;
   `,
+  // v6: transfers between own accounts. account_id = from, to_account_id = to.
+  `
+  ALTER TABLE expenses ADD COLUMN to_account_id TEXT;
+  `,
 ];
 
 /** Fixed ids so two phones seeding defaults don't create duplicates after syncing. */
@@ -115,7 +119,11 @@ export async function migrate(db: SQLiteDatabase) {
           // updated_at 0 + not dirty: defaults never upload unless edited.
           await db.runAsync(
             'INSERT INTO categories (id, name, icon, color, sort, updated_at, dirty) VALUES (?, ?, ?, ?, ?, 0, 0)',
-            id, name, icon, color, i,
+            id,
+            name,
+            icon,
+            color,
+            i,
           );
         }
       }

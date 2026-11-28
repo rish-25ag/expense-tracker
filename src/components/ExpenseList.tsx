@@ -41,8 +41,9 @@ export function ExpenseList({
     return [...byDay.entries()].map(([date, data]) => ({
       date,
       data,
-      spent: round2(data.filter((e) => e.type !== 'credit').reduce((a, e) => a + myShare(e), 0)),
+      spent: round2(data.filter((e) => e.type === 'expense').reduce((a, e) => a + myShare(e), 0)),
       credited: round2(data.filter((e) => e.type === 'credit').reduce((a, e) => a + e.amount, 0)),
+      moved: round2(data.filter((e) => e.type === 'transfer').reduce((a, e) => a + e.amount, 0)),
     }));
   }, [expenses]);
 
@@ -62,6 +63,8 @@ export function ExpenseList({
             {section.credited > 0 ? (
               <Text style={{ color: colors.success }}>+{formatINR(section.credited)}</Text>
             ) : null}
+            {section.moved > 0 && (section.spent > 0 || section.credited > 0) ? ' · ' : ''}
+            {section.moved > 0 ? `⇄ ${formatINR(section.moved)}` : ''}
           </Text>
         </View>
       )}
@@ -72,6 +75,38 @@ export function ExpenseList({
         const payer =
           e.paidBy === ME ? 'You' : isExternal(e.paidBy) ? externalName(e.paidBy) : (nameById[e.paidBy] ?? 'Someone');
         const isCredit = e.type === 'credit';
+        if (e.type === 'transfer') {
+          const side = (aid: string | null | undefined) => (aid ? (acctById[aid]?.name ?? 'Account') : 'Outside');
+          return (
+            <Pressable onPress={() => router.push(`/expense/${e.id}`)}>
+              <Card style={{ paddingVertical: 12 }}>
+                <View style={styles.row}>
+                  <View
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 20,
+                      backgroundColor: colors.primary + '1A',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text style={{ fontSize: 20, color: colors.primary }}>⇄</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 16, color: colors.text }} numberOfLines={1}>
+                      {e.note || 'Transfer'}
+                    </Text>
+                    <Text style={styles.muted} numberOfLines={1}>
+                      {side(e.accountId)} → {side(e.toAccountId)}
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 16, fontWeight: '600', color: colors.muted }}>{formatINR(e.amount)}</Text>
+                </View>
+              </Card>
+            </Pressable>
+          );
+        }
         return (
           <Pressable onPress={() => router.push(`/expense/${e.id}`)}>
             <Card style={{ paddingVertical: 12 }}>

@@ -12,6 +12,7 @@ import {
   type Share,
 } from '../lib/types';
 import { myShare } from '../lib/split';
+import { findTransfers, type TransferProposal } from '../lib/transfers';
 import { round2 } from '../lib/money';
 
 /**
@@ -88,6 +89,7 @@ interface ExpenseRow {
   shares: string;
   type: EntryType;
   account_id: string | null;
+  to_account_id: string | null;
   shared: number;
 }
 
@@ -95,6 +97,7 @@ const toExpense = (r: ExpenseRow): Expense => ({
   id: r.id,
   type: r.type,
   accountId: r.account_id,
+  toAccountId: r.to_account_id,
   amount: r.amount,
   categoryId: r.category_id,
   note: r.note,
@@ -104,7 +107,7 @@ const toExpense = (r: ExpenseRow): Expense => ({
   shared: r.shared === 1,
 });
 
-const EXPENSE_COLS = 'id, amount, category_id, note, date, paid_by, shares, type, account_id, shared';
+const EXPENSE_COLS = 'id, amount, category_id, note, date, paid_by, shares, type, account_id, to_account_id, shared';
 
 /** month = 'YYYY-MM'; omit for all expenses. Newest first. */
 export async function listExpenses(db: SQLiteDatabase, month?: string): Promise<Expense[]> {
@@ -197,14 +200,16 @@ export async function listSplitExpenses(db: SQLiteDatabase): Promise<Expense[]> 
  */
 export async function saveExpense(db: SQLiteDatabase, e: Omit<Expense, 'id'> & { id?: string }) {
   const id = e.id ?? newId();
-  const shared = e.shared && e.type !== 'credit' ? 1 : 0;
+  // Only expenses are split and shared; credits and transfers are always just mine.
+  const personal = e.type !== 'expense';
+  const shared = e.shared && !personal ? 1 : 0;
   await db.runAsync(
-    `INSERT INTO expenses (id, amount, category_id, note, date, paid_by, shares, type, account_id, shared, shared_dirty,
-       updated_at, deleted, dirty)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+    `INSERT INTO expenses (id, amount, category_id, note, date, paid_by, shares, type, account_id, to_account_id,
+       shared, shared_dirty, updated_at, deleted, dirty)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
      ON CONFLICT(id) DO UPDATE SET amount = excluded.amount, category_id = excluded.category_id,
        note = excluded.note, date = excluded.date, paid_by = excluded.paid_by, shares = excluded.shares,
-       type = excluded.type, account_id = excluded.account_id,
+       type = excluded.type, account_id = excluded.account_id, to_account_id = excluded.to_account_id,
        shared = MAX(expenses.shared, excluded.shared), shared_dirty = MAX(expenses.shared, excluded.shared),
        updated_at = excluded.updated_at, deleted = 0, dirty = 1`,
     id,
@@ -212,11 +217,11 @@ export async function saveExpense(db: SQLiteDatabase, e: Omit<Expense, 'id'> & {
     e.categoryId,
     e.note.trim(),
     e.date,
-    // Credits are never split.
-    e.type === 'credit' ? ME : e.paidBy,
-    JSON.stringify(e.type === 'credit' ? [] : e.shares),
+    personal ? ME : e.paidBy,
+    JSON.stringify(personal ? [] : e.shares),
     e.type,
     e.accountId,
+    e.type === 'transfer' ? (e.toAccountId ?? null) : null,
     shared,
     shared,
     now(),
@@ -232,6 +237,44 @@ export async function applyCategoryChanges(db: SQLiteDatabase, changes: { id: st
       await db.runAsync('UPDATE expenses SET category_id = ?, updated_at = ?, dirty = 1 WHERE id = ?', c.to, t, c.id);
     }
   });
+}
+
+/**
+ * Turns entries into transfers: a pair (the same money leaving one account and arriving in
+ * another) becomes one transfer and the arriving side is deleted; a single entry keeps its
+ * account as the "from" (expense) or "to" (credit) side.
+ */
+export async function applyTransfers(db: SQLiteDatabase, proposals: TransferProposal[]) {
+  const t = now();
+  await db.withTransactionAsync(async () => {
+    for (const p of proposals) {
+      await db.runAsync(
+        `UPDATE expenses SET type = 'transfer', account_id = ?, to_account_id = ?, note = ?, date = ?,
+           paid_by = ?, shares = '[]', updated_at = ?, dirty = 1 WHERE id = ? AND shared = 0`,
+        p.fromAccountId,
+        p.toAccountId,
+        p.note,
+        p.date,
+        ME,
+        t,
+        p.keepId,
+      );
+      if (p.removeId) {
+        await db.runAsync(
+          'UPDATE expenses SET deleted = 1, updated_at = ?, dirty = 1 WHERE id = ? AND shared = 0',
+          t,
+          p.removeId,
+        );
+      }
+    }
+  });
+}
+
+/** Merges one-sided transfers that are two halves of the same move (e.g. bank and card statements). */
+export async function mergeTransferPairs(db: SQLiteDatabase): Promise<number> {
+  const pairs = findTransfers(await listExpenses(db)).filter((p) => p.removeId && p.bothTransfers);
+  await applyTransfers(db, pairs);
+  return pairs.length;
 }
 
 export async function deleteExpense(db: SQLiteDatabase, id: string) {

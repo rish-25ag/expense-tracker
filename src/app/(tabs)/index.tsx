@@ -9,7 +9,7 @@ import { today } from '../../lib/dates';
 import { periodContaining, periodLabel, type Period } from '../../lib/period';
 import { filterEntries } from '../../lib/filters';
 import type { Expense } from '../../lib/types';
-import { Card, ProgressBar, colors, styles } from '../../components/ui';
+import { Card, Chip, ProgressBar, colors, styles } from '../../components/ui';
 import { PeriodSwitcher } from '../../components/PeriodSwitcher';
 import { AccountFilter, CategoryFilter } from '../../components/Filters';
 import { ExpenseList } from '../../components/ExpenseList';
@@ -19,6 +19,8 @@ export default function ExpensesScreen() {
   const [period, setPeriod] = useState<Period>(() => periodContaining('month', today()));
   const [accountIds, setAccountIds] = useState<string[]>([]);
   const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [view, setView] = useState<'entries' | 'transfers'>('entries');
+  const transfersView = view === 'transfers';
   const all = useQuery(
     (db) => listExpensesBetween(db, period.start, period.end),
     [period.start, period.end],
@@ -30,9 +32,26 @@ export default function ExpensesScreen() {
   const acctById = useMemo(() => Object.fromEntries(accounts.map((a) => [a.id, a])), [accounts]);
   const catById = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c])), [categories]);
 
-  const expenses = useMemo(() => filterEntries(all, { accountIds, categoryId }), [all, accountIds, categoryId]);
+  // Transfers (money moved between your own accounts) have their own list, never mixed with spending.
+  const transfers = useMemo(
+    () =>
+      filterEntries(
+        all.filter((e) => e.type === 'transfer'),
+        { accountIds, categoryId: null },
+      ),
+    [all, accountIds],
+  );
+  const expenses = useMemo(
+    () =>
+      filterEntries(
+        all.filter((e) => e.type !== 'transfer'),
+        { accountIds, categoryId },
+      ),
+    [all, accountIds, categoryId],
+  );
+  const moved = round2(transfers.reduce((a, e) => a + e.amount, 0));
   // Budgets are monthly and cover all accounts, so they show for an unfiltered month.
-  const showBudgets = period.kind === 'month' && accountIds.length === 0 && categoryId === null;
+  const showBudgets = !transfersView && period.kind === 'month' && accountIds.length === 0 && categoryId === null;
 
   const { total, credited, over, budgetedSpent } = useMemo(() => {
     const byCat: Record<string, number> = {};
@@ -66,7 +85,7 @@ export default function ExpensesScreen() {
       : accountIds.length > 1
         ? `${accountIds.length} accounts`
         : null,
-    categoryId !== null ? (catById[categoryId]?.name ?? 'Uncategorised') : null,
+    categoryId !== null && !transfersView ? (catById[categoryId]?.name ?? 'Uncategorised') : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -74,42 +93,71 @@ export default function ExpensesScreen() {
   return (
     <View style={styles.screen}>
       <ExpenseList
-        expenses={expenses}
+        expenses={transfersView ? transfers : expenses}
         showAccount={accountIds.length !== 1}
-        emptyTitle={scope ? 'Nothing matches these filters' : 'No expenses in this period'}
+        emptyTitle={
+          scope
+            ? 'Nothing matches these filters'
+            : transfersView
+              ? 'No transfers in this period'
+              : 'No expenses in this period'
+        }
+        emptyHint={
+          transfersView
+            ? 'Card bill payments and money moved between your accounts show here. Settings → Find transfers converts older entries.'
+            : undefined
+        }
         header={
           <View style={{ gap: 12 }}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Chip label="Expenses & credits" selected={!transfersView} onPress={() => setView('entries')} />
+              <Chip label="⇄ Transfers" selected={transfersView} onPress={() => setView('transfers')} />
+            </View>
             <PeriodSwitcher period={period} onChange={setPeriod} />
             <AccountFilter accounts={accounts} selected={accountIds} onChange={setAccountIds} />
-            <CategoryFilter categories={categories} selected={categoryId} onChange={setCategoryId} />
-            <Card>
-              <Text style={styles.muted}>
-                {scope ? `Spent · ${scope}` : 'You spent'} · {periodLabel(period)}
-              </Text>
-              <Text style={styles.big}>{formatINR(total)}</Text>
-              {credited > 0 ? (
-                <Text style={{ color: colors.success, fontWeight: '600' }}>Credited +{formatINR(credited)}</Text>
-              ) : null}
-              {showBudgets && budgetTotal > 0 ? (
-                <>
-                  <ProgressBar value={budgetedSpent} max={budgetTotal} />
-                  <Text style={styles.muted}>
-                    {budgetedSpent <= budgetTotal
-                      ? `${formatINR(round2(budgetTotal - budgetedSpent))} left of ${formatINR(budgetTotal)} budgeted`
-                      : `${formatINR(round2(budgetedSpent - budgetTotal))} over your ${formatINR(budgetTotal)} budgets`}
-                  </Text>
-                </>
-              ) : null}
-              {showBudgets ? (
-                <Text
-                  onPress={() => router.navigate('/budgets')}
-                  accessibilityRole="button"
-                  style={{ color: colors.primary, fontWeight: '600' }}
-                >
-                  {budgetTotal > 0 ? '✏️ Edit budgets' : '🎯 Set monthly budgets'}
+            {transfersView ? null : (
+              <CategoryFilter categories={categories} selected={categoryId} onChange={setCategoryId} />
+            )}
+            {transfersView ? (
+              <Card>
+                <Text style={styles.muted}>
+                  Moved between accounts{scope ? ` · ${scope}` : ''} · {periodLabel(period)}
                 </Text>
-              ) : null}
-            </Card>
+                <Text style={styles.big}>{formatINR(moved)}</Text>
+                <Text style={styles.muted}>
+                  {transfers.length} transfer{transfers.length === 1 ? '' : 's'}. Not counted as spending or income.
+                </Text>
+              </Card>
+            ) : (
+              <Card>
+                <Text style={styles.muted}>
+                  {scope ? `Spent · ${scope}` : 'You spent'} · {periodLabel(period)}
+                </Text>
+                <Text style={styles.big}>{formatINR(total)}</Text>
+                {credited > 0 ? (
+                  <Text style={{ color: colors.success, fontWeight: '600' }}>Credited +{formatINR(credited)}</Text>
+                ) : null}
+                {showBudgets && budgetTotal > 0 ? (
+                  <>
+                    <ProgressBar value={budgetedSpent} max={budgetTotal} />
+                    <Text style={styles.muted}>
+                      {budgetedSpent <= budgetTotal
+                        ? `${formatINR(round2(budgetTotal - budgetedSpent))} left of ${formatINR(budgetTotal)} budgeted`
+                        : `${formatINR(round2(budgetedSpent - budgetTotal))} over your ${formatINR(budgetTotal)} budgets`}
+                    </Text>
+                  </>
+                ) : null}
+                {showBudgets ? (
+                  <Text
+                    onPress={() => router.navigate('/budgets')}
+                    accessibilityRole="button"
+                    style={{ color: colors.primary, fontWeight: '600' }}
+                  >
+                    {budgetTotal > 0 ? '✏️ Edit budgets' : '🎯 Set monthly budgets'}
+                  </Text>
+                ) : null}
+              </Card>
+            )}
             {(showBudgets ? over : []).map((b) => (
               <Pressable key={b.id} onPress={() => openCategory(b.categoryId, period)}>
                 <View style={{ backgroundColor: colors.dangerSoft, borderRadius: 10, padding: 12 }}>
@@ -124,8 +172,8 @@ export default function ExpensesScreen() {
       />
       <Pressable
         style={styles.fab}
-        onPress={() => router.push('/expense/new')}
-        accessibilityLabel="Add expense"
+        onPress={() => router.push(transfersView ? '/expense/new?type=transfer' : '/expense/new')}
+        accessibilityLabel={transfersView ? 'Add transfer' : 'Add expense'}
         accessibilityRole="button"
       >
         <Text style={{ color: '#fff', fontSize: 32, lineHeight: 34 }}>+</Text>

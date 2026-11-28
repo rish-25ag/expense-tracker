@@ -245,3 +245,11 @@ end $$;
 -- v4: accounts you add yourself (e.g. Cash, UPI) have kind 'other'. Safe to re-run.
 alter table public.accounts drop constraint if exists accounts_kind_check;
 alter table public.accounts add constraint accounts_kind_check check (kind in ('card', 'bank', 'other'));
+
+-- ---------- v5: transfers between your own accounts ----------
+-- type 'transfer': account_id = where the money left, to_account_id = where it arrived.
+alter table public.expenses add column if not exists to_account_id text;
+alter table public.expenses drop constraint if exists expenses_type_check;
+alter table public.expenses add constraint expenses_type_check check (type in ('expense', 'credit', 'transfer'));
+
+notify pgrst, 'reload schema';

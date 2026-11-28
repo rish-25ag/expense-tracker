@@ -23,12 +23,16 @@ export async function exportCSV(db: SQLiteDatabase): Promise<number> {
     ['Date', 'Type', 'Amount', 'My Share', 'Category', 'Note', 'Account', 'Paid By', 'Split With'],
     expenses.map((e) => [
       e.date,
-      e.type === 'credit' ? 'Credit' : 'Expense',
+      e.type === 'credit' ? 'Credit' : e.type === 'transfer' ? 'Transfer' : 'Expense',
       e.amount.toFixed(2),
-      myShare(e).toFixed(2),
+      (e.type === 'expense' ? myShare(e) : 0).toFixed(2),
       e.categoryId ? (cat[e.categoryId] ?? '') : '',
       e.note,
-      e.accountId ? (acct[e.accountId] ?? '') : '',
+      e.type === 'transfer'
+        ? `${e.accountId ? (acct[e.accountId] ?? '') : 'Outside'} → ${e.toAccountId ? (acct[e.toAccountId] ?? '') : 'Outside'}`
+        : e.accountId
+          ? (acct[e.accountId] ?? '')
+          : '',
       name(e.paidBy),
       e.shares.map((s) => `${name(s.personId)}: ${s.amount.toFixed(2)}`).join('; '),
     ]),
@@ -37,7 +41,11 @@ export async function exportCSV(db: SQLiteDatabase): Promise<number> {
   if (file.exists) file.delete();
   file.create();
   await file.write(csv);
-  await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Export expenses', UTI: 'public.comma-separated-values-text' });
+  await Sharing.shareAsync(file.uri, {
+    mimeType: 'text/csv',
+    dialogTitle: 'Export expenses',
+    UTI: 'public.comma-separated-values-text',
+  });
   return expenses.length;
 }
 

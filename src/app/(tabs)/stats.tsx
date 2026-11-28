@@ -107,7 +107,7 @@ export default function StatsScreen() {
           initial={selectedBucketIndex(period, buckets, today())}
         />
         <Text style={styles.muted}>
-          Tap a bar to see its total. Split bills count only your share; credits aren’t spending.
+          Tap a bar to see its total. Split bills count only your share; credits and transfers aren’t spending.
         </Text>
       </Card>
     </ScrollView>

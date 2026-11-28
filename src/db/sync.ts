@@ -16,7 +16,18 @@ import { syncShared } from './sharedSync';
 const COLUMNS: Record<SyncedTable, string[]> = {
   categories: ['name', 'icon', 'color', 'sort'],
   accounts: ['name', 'bank', 'kind', 'last4'],
-  expenses: ['amount', 'category_id', 'note', 'date', 'paid_by', 'shares', 'type', 'account_id', 'shared'],
+  expenses: [
+    'amount',
+    'category_id',
+    'note',
+    'date',
+    'paid_by',
+    'shares',
+    'type',
+    'account_id',
+    'to_account_id',
+    'shared',
+  ],
   people: ['name', 'friend_uid', 'email'],
   budgets: ['category_id', 'amount'],
   settlements: ['person_id', 'amount', 'direction', 'date', 'note', 'shared'],
@@ -72,7 +83,10 @@ async function pullTable(db: SQLiteDatabase, sb: SupabaseClient, table: SyncedTa
            ON CONFLICT(id) DO UPDATE SET ${cols.map((c) => `${c} = excluded.${c}`).join(', ')},
              updated_at = excluded.updated_at, deleted = excluded.deleted, dirty = 0
            WHERE excluded.updated_at >= ${table}.updated_at`,
-          r.id as string, ...toLocalValues(table, r), Number(r.updated_at), r.deleted ? 1 : 0,
+          r.id as string,
+          ...toLocalValues(table, r),
+          Number(r.updated_at),
+          r.deleted ? 1 : 0,
         );
         const s = r.server_updated_at as string;
         if (!maxSeen || new Date(s) > new Date(maxSeen)) maxSeen = s;
@@ -92,16 +106,18 @@ async function pushTable(db: SQLiteDatabase, sb: SupabaseClient, table: SyncedTa
       `SELECT id, ${cols.join(', ')}, updated_at, deleted FROM ${table} WHERE dirty = 1 LIMIT ${PAGE}`,
     );
     if (rows.length === 0) return;
-    const { error } = await sb
-      .from(table)
-      .upsert(rows.map((r) => toRemote(table, r)), { onConflict: 'user_id,id' });
+    const { error } = await sb.from(table).upsert(
+      rows.map((r) => toRemote(table, r)),
+      { onConflict: 'user_id,id' },
+    );
     if (error) throw new Error(`Push ${table}: ${error.message}`);
     // Clear dirty only if the row wasn't edited again while we were uploading.
     await db.withTransactionAsync(async () => {
       for (const r of rows) {
         await db.runAsync(
           `UPDATE ${table} SET dirty = 0 WHERE id = ? AND updated_at = ?`,
-          r.id as string, r.updated_at as number,
+          r.id as string,
+          r.updated_at as number,
         );
       }
     });
@@ -143,7 +159,9 @@ export async function wipeLocal(db: SQLiteDatabase) {
   await db.withTransactionAsync(async () => {
     for (const t of SYNCED_TABLES) {
       // Keep the built-in categories so the app is usable straight away.
-      await db.runAsync(t === 'categories' ? `DELETE FROM ${t} WHERE id NOT LIKE 'cat\\_%' ESCAPE '\\'` : `DELETE FROM ${t}`);
+      await db.runAsync(
+        t === 'categories' ? `DELETE FROM ${t} WHERE id NOT LIKE 'cat\\_%' ESCAPE '\\'` : `DELETE FROM ${t}`,
+      );
     }
     await db.runAsync(`UPDATE categories SET deleted = 0, dirty = 0, updated_at = 0`);
     await db.runAsync('DELETE FROM meta');

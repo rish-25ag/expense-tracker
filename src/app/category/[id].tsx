@@ -40,8 +40,15 @@ export default function CategoryScreen() {
   const name = category ? `${category.icon} ${category.name}` : 'Uncategorised';
   useEffect(() => navigation.setOptions({ title: name }), [name, navigation]);
 
-  const expenses = useMemo(() => filterEntries(all, { accountIds, categoryId }), [all, accountIds, categoryId]);
-  const spent = round2(expenses.filter((e) => e.type !== 'credit').reduce((a, e) => a + myShare(e), 0));
+  const expenses = useMemo(
+    () =>
+      filterEntries(
+        all.filter((e) => e.type !== 'transfer'),
+        { accountIds, categoryId },
+      ),
+    [all, accountIds, categoryId],
+  );
+  const spent = round2(expenses.filter((e) => e.type === 'expense').reduce((a, e) => a + myShare(e), 0));
   const credited = round2(expenses.filter((e) => e.type === 'credit').reduce((a, e) => a + e.amount, 0));
   const budget =
     period.kind === 'month' && accountIds.length === 0 ? budgets.find((b) => b.categoryId === categoryId) : undefined;

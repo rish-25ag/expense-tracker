@@ -25,7 +25,7 @@ import { Button, Card, Chip, DateField, Field, colors, styles } from '../../comp
 type SplitMode = 'equal' | 'custom';
 
 export default function ExpenseEditor() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, type: typeParam } = useLocalSearchParams<{ id: string; type?: string }>();
   const isNew = id === 'new';
   const db = useSQLiteContext();
   const { changed } = useApp();
@@ -34,15 +34,20 @@ export default function ExpenseEditor() {
   const people = useQuery(listPeople, [], []);
 
   const [loaded, setLoaded] = useState(isNew);
-  const [type, setType] = useState<EntryType>('expense');
+  const [type, setType] = useState<EntryType>(typeParam === 'transfer' ? 'transfer' : 'expense');
+  const isTransfer = type === 'transfer';
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [toAccountId, setToAccountId] = useState<string | null>(null);
   const accounts = useQuery(listAccounts, [], []);
   const [newAccount, setNewAccount] = useState('');
   const addAccount = async () => {
     const name = newAccount.trim();
     if (!name) return;
     const existing = accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
-    setAccountId(existing ? existing.id : await addOwnAccount(db, name));
+    const aid = existing ? existing.id : await addOwnAccount(db, name);
+    // For a transfer, a new account fills whichever side is still empty.
+    if (isTransfer && accountId !== null && toAccountId === null) setToAccountId(aid);
+    else setAccountId(aid);
     setNewAccount('');
     changed();
   };
@@ -63,6 +68,7 @@ export default function ExpenseEditor() {
       if (!e) return router.back();
       setType(e.type);
       setAccountId(e.accountId);
+      setToAccountId(e.toAccountId ?? null);
       setAmountText(String(e.amount));
       setCategoryId(e.categoryId);
       setNote(e.note);
@@ -83,7 +89,7 @@ export default function ExpenseEditor() {
   // New expenses default to the first category until the user picks one.
   const categoryId = pickedCategoryId ?? (isNew ? (categories[0]?.id ?? null) : null);
   useEffect(() => {
-    const noun = type === 'credit' ? 'credit' : 'expense';
+    const noun = type;
     navigation.setOptions({ title: isNew ? `Add ${noun}` : `Edit ${noun}` });
   }, [type, isNew, navigation]);
 
@@ -126,29 +132,34 @@ export default function ExpenseEditor() {
 
   const save = async () => {
     if (!(amount > 0)) return Alert.alert('Enter an amount', 'The amount must be more than ₹0.');
-    if (isSplit && withIds.length === 0) return Alert.alert('Pick people', 'Choose who you split this with.');
-    if (shares.length) {
+    if (isTransfer && accountId && accountId === toAccountId)
+      return Alert.alert('Pick two accounts', 'A transfer goes from one account to a different one.');
+    if (!isTransfer && isSplit && withIds.length === 0)
+      return Alert.alert('Pick people', 'Choose who you split this with.');
+    if (shares.length && type === 'expense') {
       const err = validateShares(amount, shares);
       if (err) return Alert.alert('Shares don’t add up', err);
     }
-    const isCredit = type === 'credit';
-    const finalPaidBy = shares.length && !isCredit ? paidBy : ME;
+    const isExpense = type === 'expense';
+    const finalShares = isExpense ? shares : [];
+    const finalPaidBy = finalShares.length ? paidBy : ME;
     await saveExpense(db, {
       id: isNew ? undefined : id,
       type,
       accountId,
+      toAccountId: isTransfer ? toAccountId : null,
       amount,
-      categoryId,
+      categoryId: isTransfer ? null : categoryId,
       note,
       date,
       paidBy: finalPaidBy,
-      shares: isCredit ? [] : shares,
-      shared: !isCredit && shares.length > 0 && involvesAccounts(shares, finalPaidBy, peopleById),
+      shares: finalShares,
+      shared: finalShares.length > 0 && involvesAccounts(finalShares, finalPaidBy, peopleById),
     });
     changed();
 
-    // Budget warning for this category's month (credits never count as spending).
-    if (categoryId && !isCredit) {
+    // Budget warning for this category's month (only expenses count as spending).
+    if (categoryId && isExpense) {
       const budget = (await listBudgets(db)).find((b) => b.categoryId === categoryId);
       if (budget) {
         const spent = (await spendByCategory(db, monthOf(date)))[categoryId] ?? 0;
@@ -170,7 +181,7 @@ export default function ExpenseEditor() {
   };
 
   const remove = () =>
-    Alert.alert(type === 'credit' ? 'Delete credit?' : 'Delete expense?', 'This can’t be undone.', [
+    Alert.alert(`Delete ${type}?`, 'This can’t be undone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -193,9 +204,18 @@ export default function ExpenseEditor() {
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Chip label="Expense" selected={type === 'expense'} onPress={() => setType('expense')} />
           <Chip label="Credit" color={colors.success} selected={type === 'credit'} onPress={() => setType('credit')} />
+          <Chip label="⇄ Transfer" selected={isTransfer} onPress={() => setType('transfer')} />
         </View>
+        {isTransfer ? (
+          <Text style={styles.muted}>
+            Money moved between your own accounts or into investments (card bill, self transfer, SIP). Not counted as
+            spending or income.
+          </Text>
+        ) : null}
         <Card>
-          <Text style={styles.label}>{type === 'credit' ? 'Amount received' : 'Amount'}</Text>
+          <Text style={styles.label}>
+            {type === 'credit' ? 'Amount received' : isTransfer ? 'Amount moved' : 'Amount'}
+          </Text>
           <View style={[styles.row, { gap: 4 }]}>
             <Text style={[styles.big, { color: colors.muted }]}>₹</Text>
             <TextInput
@@ -211,20 +231,22 @@ export default function ExpenseEditor() {
           </View>
         </Card>
 
-        <Card>
-          <Text style={styles.label}>Category</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {categories.map((c) => (
-              <Chip
-                key={c.id}
-                label={`${c.icon} ${c.name}`}
-                selected={categoryId === c.id}
-                onPress={() => setCategoryId(c.id)}
-                color={c.color}
-              />
-            ))}
-          </View>
-        </Card>
+        {isTransfer ? null : (
+          <Card>
+            <Text style={styles.label}>Category</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {categories.map((c) => (
+                <Chip
+                  key={c.id}
+                  label={`${c.icon} ${c.name}`}
+                  selected={categoryId === c.id}
+                  onPress={() => setCategoryId(c.id)}
+                  color={c.color}
+                />
+              ))}
+            </View>
+          </Card>
+        )}
 
         <Card>
           <Field label="Note" value={note} onChangeText={setNote} placeholder="e.g. Dinner at Toit" />
@@ -232,9 +254,13 @@ export default function ExpenseEditor() {
         </Card>
 
         <Card>
-          <Text style={styles.label}>{type === 'credit' ? 'Received in' : 'Paid with'}</Text>
+          <Text style={styles.label}>{type === 'credit' ? 'Received in' : isTransfer ? 'From' : 'Paid with'}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <Chip label="Not set" selected={accountId === null} onPress={() => setAccountId(null)} />
+            <Chip
+              label={isTransfer ? 'Outside / not set' : 'Not set'}
+              selected={accountId === null}
+              onPress={() => setAccountId(null)}
+            />
             {accounts.map((a) => (
               <Chip
                 key={a.id}
@@ -244,6 +270,22 @@ export default function ExpenseEditor() {
               />
             ))}
           </View>
+          {isTransfer ? (
+            <>
+              <Text style={styles.label}>To</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Chip label="Outside / not set" selected={toAccountId === null} onPress={() => setToAccountId(null)} />
+                {accounts.map((a) => (
+                  <Chip
+                    key={a.id}
+                    label={`${a.kind === 'other' ? '👛' : '💳'} ${a.name}`}
+                    selected={toAccountId === a.id}
+                    onPress={() => setToAccountId(a.id)}
+                  />
+                ))}
+              </View>
+            </>
+          ) : null}
           <View style={styles.row}>
             <TextInput
               value={newAccount}
@@ -356,10 +398,8 @@ export default function ExpenseEditor() {
           </Card>
         ) : null}
 
-        <Button title={isNew ? (type === 'credit' ? 'Add credit' : 'Add expense') : 'Save changes'} onPress={save} />
-        {!isNew ? (
-          <Button title={type === 'credit' ? 'Delete credit' : 'Delete expense'} variant="danger" onPress={remove} />
-        ) : null}
+        <Button title={isNew ? `Add ${type}` : 'Save changes'} onPress={save} />
+        {!isNew ? <Button title={`Delete ${type}`} variant="danger" onPress={remove} /> : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
